@@ -263,7 +263,10 @@ mod tests {
             near(cost.max_expression, quartier_schema::MAX_EXPRESSION_COST),
             "{cost:?}"
         );
-        assert!(near(cost.total, quartier_schema::MAX_POLICY_COST), "{cost:?}");
+        assert!(
+            near(cost.total, quartier_schema::MAX_POLICY_COST),
+            "{cost:?}"
+        );
         assert!(
             template
                 .spec
