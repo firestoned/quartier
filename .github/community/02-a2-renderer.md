@@ -6,8 +6,9 @@
 **Status: in progress.** The exit criteria are met for the Ignite template: closed
 primitives, cloud-config serialized by serde-saphyr, Spring XML by quick-xml, claims and
 conflict checks, golden snapshots, and the 47-entry injection corpus through every string
-slot, with `make cloud-init-schema` in CI. Still open: settings-file ingest of an uploaded
-file (not started), a renderer fuzz target, and the `parse(render(x))` property. Decisions:
+slot, with `make cloud-init-schema` in CI. parse(render(x)) recovers x for every
+serializer (property tests), and the renderer has a fuzz target that runs in CI. Still open:
+settings-file ingest of an uploaded file (not started), with its ADR and fuzz target. Decisions:
 ADR-0004 (no string-template engine), ADR-0008 (the security core in pure crates),
 ADR-0010 (the closed primitive set, and what a settings file refuses).
 
@@ -39,10 +40,13 @@ structured data, claims and conflict checks, settings-file ingest for one format
 - [x] Injection corpus in `quartier-testkit` (shell metacharacters, YAML and XML tricks,
       cloud-config directives, path traversal, control bytes) run through validator and
       renderer on every change; every entry rejected or inert in its slot
-- [ ] Property tests (proptest): rendering is deterministic, parse(render(x)) recovers x
-      (done: determinism as a unit test, and properties that an admitted `clusterName`
-      changes only its own slot and an arbitrary string is refused or inert)
-- [ ] Fuzzing (cargo-fuzz) on the renderer and the settings ingest
+- [x] Property tests (proptest): rendering is deterministic, parse(render(x)) recovers x:
+      every valid instance, end to end (`lib.rs`); base64 and the hostname under YAML 1.1's
+      implicit types (`cloud_config.rs`); systemd quoting (`unit.rs`); the Spring XML
+      (`ignite.rs`). Also that an admitted `clusterName` changes only its own slot and an
+      arbitrary string is refused or inert
+- [ ] Fuzzing (cargo-fuzz) on the renderer and the settings ingest (the renderer: done,
+      `fuzz/fuzz_targets/render.rs`, in CI with `make fuzz`; the ingest comes with it)
 - [x] `quartier template render --dry-run` in the CLI over the same code
 - [ ] ADRs for the primitive set and the settings format; threat-model pass (ADR-0010 covers
       the primitive set and Spring XML's refusals, with a threat-model pass; the ADR for

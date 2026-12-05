@@ -62,7 +62,7 @@ impl WalMode {
         }
     }
 
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::LogOnly => "LOG_ONLY",
             Self::Fsync => "FSYNC",
@@ -722,5 +722,115 @@ pub(crate) mod tests {
             build(&t, &default_values(), &context()),
             Err(Error::Primitive { .. })
         ));
+    }
+
+    /// The `value` of the `<property name="...">` at `path` (names of nested
+    /// properties, each holding one bean), from the configuration bean.
+    fn prop<'n>(bean: &'n Node, path: &[&str]) -> &'n str {
+        let (last, inner) = path.split_last().unwrap();
+        let mut bean = bean;
+        for name in inner {
+            let p = bean
+                .children
+                .iter()
+                .find(|p| {
+                    p.attrs
+                        .first()
+                        .is_some_and(|(k, v)| k == "name" && v == name)
+                })
+                .unwrap_or_else(|| panic!("no property {name}"));
+            assert_eq!(p.children.len(), 1, "{name} holds one bean");
+            bean = &p.children[0];
+        }
+        let p = bean
+            .children
+            .iter()
+            .find(|p| {
+                p.attrs
+                    .first()
+                    .is_some_and(|(k, v)| k == "name" && v == last)
+            })
+            .unwrap_or_else(|| panic!("no property {last}"));
+        match p.attrs.as_slice() {
+            [_, (k, v)] if k == "value" => v,
+            _ => panic!("{last} has no value"),
+        }
+    }
+
+    /// Reads the typed settings back out of parsed Spring XML: the inverse of [`xml`].
+    pub(crate) fn read_config(root: &Node) -> IgniteConfig {
+        assert_eq!(root.name, "beans");
+        assert_eq!(root.children.len(), 1, "one bean");
+        let bean = &root.children[0];
+        let instance_name = prop(bean, &["igniteInstanceName"]).to_owned();
+        assert_eq!(prop(bean, &["consistentId"]), instance_name);
+        let attributes = bean
+            .children
+            .iter()
+            .find(|p| p.attrs == [("name".to_owned(), "userAttributes".to_owned())])
+            .expect("userAttributes");
+        let [map] = attributes.children.as_slice() else {
+            panic!("one map");
+        };
+        let [entry] = map.children.as_slice() else {
+            panic!("one entry");
+        };
+        let [(k, key), (v, cluster_name)] = entry.attrs.as_slice() else {
+            panic!("an entry is a key and a value");
+        };
+        assert_eq!(
+            (k.as_str(), key.as_str(), v.as_str()),
+            ("key", CLUSTER_NAME_ATTRIBUTE, "value")
+        );
+        let storage = "dataStorageConfiguration";
+        let region = "defaultDataRegionConfiguration";
+        IgniteConfig {
+            instance_name,
+            cluster_name: cluster_name.clone(),
+            persistence: match prop(bean, &[storage, region, "persistenceEnabled"]) {
+                "true" => true,
+                "false" => false,
+                other => panic!("persistenceEnabled {other}"),
+            },
+            data_region_bytes: prop(bean, &[storage, region, "maxSize"]).parse().unwrap(),
+            wal_mode: WalMode::parse(prop(bean, &[storage, "walMode"])).unwrap(),
+            thin_client_port: prop(bean, &["clientConnectorConfiguration", "port"])
+                .parse()
+                .unwrap(),
+        }
+    }
+
+    fn any_wal_mode() -> impl proptest::strategy::Strategy<Value = WalMode> {
+        proptest::prop_oneof![
+            proptest::strategy::Just(WalMode::LogOnly),
+            proptest::strategy::Just(WalMode::Fsync),
+            proptest::strategy::Just(WalMode::Background),
+        ]
+    }
+
+    proptest::proptest! {
+        /// parse(xml(c)) recovers c, for any cluster name the renderer accepts: XML's
+        /// specials, quotes, whitespace runs and any non-control character come back
+        /// exactly, through attribute normalization.
+        #[test]
+        fn the_xml_round_trips(
+            cluster_name in "[^\\p{Cc}]{0,64}",
+            instance_name in "[a-z0-9]([a-z0-9-]{0,20}[a-z0-9])?",
+            persistence in proptest::prelude::any::<bool>(),
+            region_mib in 16_i64..=(1 << 22),
+            wal_mode in any_wal_mode(),
+            thin_client_port in 1024_u16..,
+        ) {
+            proptest::prop_assume!(spring_value("clusterName", &cluster_name).is_ok());
+            let c = IgniteConfig {
+                instance_name,
+                cluster_name,
+                persistence,
+                data_region_bytes: region_mib << 20,
+                wal_mode,
+                thin_client_port,
+            };
+            proptest::prop_assert_eq!(read_config(&parse(&xml(&c).unwrap())), c);
+        }
     }
 }

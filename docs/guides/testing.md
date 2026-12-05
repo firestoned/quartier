@@ -12,7 +12,7 @@ cluster address, hostname or credential in a tracked file.
 | Unit, property, golden | `make check` | Each crate's contract; the validator and renderer over generated inputs; the rendered output of the template, byte for byte; the controller's decisions; the CRDs are fresh | everywhere, every commit |
 | Injection corpus | `make check` | No hostile value reaches rendered output as anything but inert data | everywhere, every commit |
 | cloud-init schema | `make cloud-init-schema` | cloud-init itself accepts the rendered example | CI (`e2e.yaml`, `generated` job), any machine with a container runtime |
-| Fuzzing | `make fuzz` | The validator never panics and never accepts what its rules refuse, over inputs nobody wrote | every change (the build workflow's `fuzz` job), and on demand |
+| Fuzzing | `make fuzz` | The validator never panics and never accepts what its rules refuse, and the renderer never refuses a validated instance except by rule, never changes the output's shape, and carries every string back exactly, over inputs nobody wrote | every change (the build workflow's `fuzz` job), and on demand |
 | kind | `make kind-e2e` | The CRDs, the controller image, its RBAC and the manifests behave as designed on a real API server, up to the banlieue `VirtualMachine` object | CI on every PR, any laptop with a container runtime |
 | Lab hypervisor | by hand | One `AppInstance` becomes a working VM through banlieue, reports `Ready`, and serves a client | before a change to the VM path merges, on a lab cluster with banlieue |
 
@@ -35,7 +35,14 @@ cluster address, hostname or credential in a tracked file.
   ever holds its default), unknown keys are always refused, forbidden characters are always
   refused. Unit tests add that a refusal never echoes the value. On `quartier-render`
   (`crates/quartier-render/src/lib.rs`): a `clusterName` the pattern admits changes nothing in the
-  rendered document but its own slot, and an arbitrary string is either refused or inert.
+  rendered document but its own slot, and an arbitrary string is either refused or inert. And
+  parse(render(x)) recovers x for every serializer, each read back by an independent parser:
+  every valid instance renders the same twice and every value comes back out of the user-data,
+  the Spring XML and the unit file (`lib.rs`); arbitrary bytes through base64, and a hostname
+  that comes back from cloud-init's YAML as the same string, checked against PyYAML's YAML 1.1
+  implicit types (`cloud_config.rs`); argv words and environment values through systemd's
+  quoting, with no live escape, specifier or variable (`unit.rs`); any cluster name the renderer
+  accepts through the Spring XML and attribute normalization (`ignite.rs`).
 - **Golden snapshots** (insta) pin the Ignite template's rendered user-data, its two systemd units
   and its Spring XML (`crates/quartier-render/src/snapshots/`). A change shows as a snapshot diff in
   review; `cargo insta review` accepts it. `crates/quartier-render/tests/ignite_example.rs` renders
@@ -65,10 +72,15 @@ It is the regression suite for every later template
 
 ## Fuzzing: `make fuzz`
 
-One cargo-fuzz target lives in `fuzz/`: `validate` (`fuzz/fuzz_targets/validate.rs`) feeds
+Two cargo-fuzz targets live in `fuzz/`. `validate` (`fuzz/fuzz_targets/validate.rs`) feeds
 arbitrary bytes, as JSON values, through `quartier_schema::validate` against a fixed parameter set,
-and checks that it never panics and that anything accepted keeps every string rule. It needs a
-nightly toolchain; `make fuzz` installs the pinned `cargo-fuzz` if it is missing:
+and checks that it never panics and that anything accepted keeps every string rule. `render`
+(`fuzz/fuzz_targets/render.rs`) builds an instance of the Ignite example from the bytes (a few
+choose the numbers, the rest is `clusterName`, widened to any string the XML accepts), validates
+and renders it, and checks that the only refusal is the renderer's rule for `clusterName`, that
+the cloud-config keeps its shape, and that the Spring XML parses with no doctype, comment, CDATA
+or processing instruction and carries `clusterName` back exactly. They need a nightly toolchain;
+`make fuzz` installs the pinned `cargo-fuzz` if it is missing:
 
 ```bash
 make fuzz                      # each target for FUZZ_SECONDS (60 by default)
@@ -76,8 +88,8 @@ make fuzz FUZZ_SECONDS=600
 ```
 
 CI runs every target for 60 seconds on every change (the `fuzz` job in
-`.github/workflows/build.yaml`) and keeps a crashing input as the `fuzz-artifacts` artifact. A
-renderer target is roadmap 02 work. A crash is minimised, added as a regression test (and to the
+`.github/workflows/build.yaml`) and keeps a crashing input as the `fuzz-artifacts` artifact. The
+settings-file ingest gets its target with that work (roadmap 02). A crash is minimised, added as a regression test (and to the
 injection corpus if it is a new class), then fixed.
 
 ## Rendered cloud-config against cloud-init's schema: `make cloud-init-schema`

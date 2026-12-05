@@ -1,8 +1,9 @@
 # Copyright (c) 2026 Erick Bourgeois, quartier
 # SPDX-License-Identifier: Apache-2.0
 
-# cargo-fuzz targets for the security core (roadmap 01, A1). Not a member of the main
-# workspace: it needs nightly and libFuzzer. Run with `cargo +nightly fuzz run validate`.
+# cargo-fuzz targets for the security core (roadmaps 01 and 02): the validator and the
+# renderer. Not a member of the main workspace: it needs nightly and libFuzzer. Run with
+# `make fuzz` (every target) or `cargo +nightly fuzz run <target>`.
 [package]
 name = "quartier-fuzz"
 version = "0.0.0"
@@ -18,6 +19,10 @@ libfuzzer-sys = "0.4"
 serde_json = "1"
 quartier-api = { path = "../crates/quartier-api" }
 quartier-schema = { path = "../crates/quartier-schema" }
+quartier-render = { path = "../crates/quartier-render" }
+# The render target's oracle reads the output back with the workspace's own parsers.
+serde-saphyr = "2.2"
+quick-xml = "0.42"
 
 # Its own workspace, so the main one never builds it.
 [workspace]
@@ -26,6 +31,13 @@ members = ["."]
 [[bin]]
 name = "validate"
 path = "fuzz_targets/validate.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "render"
+path = "fuzz_targets/render.rs"
 test = false
 doc = false
 bench = false

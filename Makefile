@@ -84,7 +84,7 @@ audit: ## cargo-audit advisory scan (CI uses the security-scan composite action)
 	@command -v cargo-audit >/dev/null 2>&1 || cargo install cargo-audit --locked
 	cargo audit
 
-check: fmt lint test deny ## The pre-commit gate: fmt + clippy + test + deny
+check: fmt-check lint test deny ## The pre-commit gate: fmt --check + clippy + test + deny (never rewrites a file: run make fmt to fix)
 
 ci-preempt: ## Cancel the CI runs CI_PREEMPT_EVENT supersedes (push: the merged PR's runs; release: main's runs); needs gh and GH_REPO
 	./scripts/ci-preempt.sh $(CI_PREEMPT_EVENT)
@@ -127,7 +127,7 @@ cloud-init-schema: ## Render every example template and validate its user-data w
 
 comma := ,
 FUZZ_SECONDS ?= 60
-FUZZ_TARGETS ?= validate
+FUZZ_TARGETS ?= validate render
 
 fuzz: ## Run each cargo-fuzz target for FUZZ_SECONDS (needs a nightly toolchain; installs cargo-fuzz if missing). CI runs it on every change
 	@command -v cargo-fuzz >/dev/null 2>&1 || cargo install cargo-fuzz --locked --version $(CARGO_FUZZ_VERSION)

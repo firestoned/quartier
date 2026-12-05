@@ -235,7 +235,7 @@ fn escape(value: &str, dollar: EscapeDollar) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn unit() -> Unit {
@@ -367,5 +367,79 @@ mod tests {
         let mut u = unit();
         u.user = AccountName::root();
         assert!(u.to_unit_file().is_err());
+    }
+
+    /// Decodes a line of double-quoted words as systemd reads them, strictly: inside
+    /// quotes `\\`, `\"` and `%%` (and `$$` where `dollar`) are the only sequences allowed,
+    /// so a lone `\`, `%` or `$` (a live escape, specifier or variable) fails the test.
+    /// Words are separated by single spaces; nothing appears outside quotes.
+    pub(crate) fn systemd_words(line: &str, dollar: bool) -> Vec<String> {
+        let mut words = Vec::new();
+        let mut chars = line.chars().peekable();
+        loop {
+            assert_eq!(
+                chars.next(),
+                Some('"'),
+                "a word opens with a quote: {line:?}"
+            );
+            let mut word = String::new();
+            loop {
+                match chars.next().expect("an unterminated word") {
+                    '"' => break,
+                    '\\' => match chars.next() {
+                        Some(c @ ('\\' | '"')) => word.push(c),
+                        other => panic!("a live escape \\{other:?} in {line:?}"),
+                    },
+                    '%' => {
+                        assert_eq!(chars.next(), Some('%'), "a live specifier in {line:?}");
+                        word.push('%');
+                    }
+                    '$' if dollar => {
+                        assert_eq!(chars.next(), Some('$'), "a live variable in {line:?}");
+                        word.push('$');
+                    }
+                    c => word.push(c),
+                }
+            }
+            words.push(word);
+            match chars.next() {
+                None => return words,
+                Some(' ') => {}
+                Some(c) => panic!("{c:?} outside a word in {line:?}"),
+            }
+        }
+    }
+
+    /// The value of the one line `key=...` in a unit file.
+    pub(crate) fn directive<'a>(text: &'a str, key: &str) -> &'a str {
+        let prefix = format!("{key}=");
+        text.lines()
+            .find_map(|l| l.strip_prefix(&prefix))
+            .unwrap_or_else(|| panic!("no {key}="))
+    }
+
+    proptest::proptest! {
+        /// parse(render(x)) recovers x: every argv word and environment value without a
+        /// control character comes back exactly as given, whatever quotes, backslashes,
+        /// `%` or `$` it holds, and none of them is live.
+        #[test]
+        fn argv_and_environment_round_trip(
+            args in proptest::collection::vec("[^\\p{Cc}]{0,24}", 0..4),
+            value in "[^\\p{Cc}]{0,48}",
+        ) {
+            let mut u = unit();
+            u.exec_start.truncate(1);
+            u.exec_start.extend(args.iter().cloned());
+            u.environment = vec![("APP_OPTS".to_owned(), value.clone())];
+            let text = u.to_unit_file().unwrap();
+            proptest::prop_assert_eq!(
+                systemd_words(directive(&text, "ExecStart"), true),
+                u.exec_start.clone()
+            );
+            proptest::prop_assert_eq!(
+                systemd_words(directive(&text, "Environment"), false),
+                vec![format!("APP_OPTS={value}")]
+            );
+        }
     }
 }

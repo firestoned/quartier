@@ -41,7 +41,7 @@ focused: S is 1 to 2 weeks, M is 3 to 4, L is 6 or more.
 | --- | --- | --- | --- | --- | --- |
 | 00 | A0 | Foundations | S | ✅ done | [00-a0-foundations.md](.github/community/00-a0-foundations.md) |
 | 01 | A1 | Schema and validation | M | ✅ done (2026-12-05: invalid values refused at admission and again in the controller, ADR-0012; the vocabulary and the admission policy's CEL cost bound, ADR-0013; fuzzing in CI) | [01-a1-schema-and-validation.md](.github/community/01-a1-schema-and-validation.md) |
-| 02 | A2 | Renderer | L | 🔶 in progress (golden tests and the injection corpus for the Ignite template, `cloud-init schema` in CI; settings-file ingest not started) | [02-a2-renderer.md](.github/community/02-a2-renderer.md) |
+| 02 | A2 | Renderer | L | 🔶 in progress (golden tests, the injection corpus, parse(render(x)) properties for every serializer and a fuzz target in CI for the Ignite template, `cloud-init schema` in CI; settings-file ingest not started) | [02-a2-renderer.md](.github/community/02-a2-renderer.md) |
 | 03 | A3 | Single VM end to end | M | 🔶 in progress (exit criterion met on the lab hypervisor 2026-11-30: an Ignite instance `Serving`, a value change replaced and served again; open: the threat-model items in ADR-0011) | [03-a3-single-vm-end-to-end.md](.github/community/03-a3-single-vm-end-to-end.md) |
 | 04 | A4 | Lifecycle | L | ⛔ not started | [04-a4-lifecycle.md](.github/community/04-a4-lifecycle.md) |
 | 05 | A5 | Composition | M | ⛔ not started | [05-a5-composition.md](.github/community/05-a5-composition.md) |

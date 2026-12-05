@@ -631,6 +631,65 @@ pub(crate) mod tests {
             assert_only_cluster_name_changed(&rendered, &name);
         }
 
+        /// Every instance the validator accepts renders, twice the same, and reading the
+        /// user-data back (YAML, then the base64 files, then the Spring XML and the unit
+        /// file) recovers every value: parse(render(x)) is x, end to end.
+        #[test]
+        fn every_valid_instance_renders_and_reads_back(
+            heap in 512_i64..=16384,
+            region in 256_i64..=65536,
+            persistence in any::<bool>(),
+            wal in prop_oneof![Just("LOG_ONLY"), Just("FSYNC"), Just("BACKGROUND")],
+            cluster in "[a-z][a-z0-9-]{0,30}",
+            set in any::<[bool; 5]>(),
+        ) {
+            let given = [
+                ("heapMiB", serde_json::json!(heap)),
+                ("dataRegionMiB", serde_json::json!(region)),
+                ("persistence", serde_json::json!(persistence)),
+                ("walMode", serde_json::json!(wal)),
+                ("clusterName", serde_json::json!(cluster)),
+            ];
+            let values: BTreeMap<String, serde_json::Value> = given
+                .iter()
+                .zip(set)
+                .filter(|(_, set)| *set)
+                .map(|((k, v), _)| ((*k).to_owned(), v.clone()))
+                .collect();
+            let t = template();
+            let validated = quartier_schema::validate(&t.parameters, &values).unwrap();
+            let rendered = render(&t, &validated, &context()).unwrap();
+            prop_assert_eq!(&rendered, &render(&t, &validated, &context()).unwrap());
+
+            let doc = yaml(&rendered.user_data);
+            let read = crate::ignite::tests::read_config(&parse(&file_content(
+                &doc,
+                ignite::CONFIG_PATH,
+            )));
+            let want = |name: &str| validated.get(name).unwrap().clone();
+            prop_assert_eq!(Value::String(read.cluster_name), want("clusterName"));
+            prop_assert_eq!(Value::Bool(read.persistence), want("persistence"));
+            prop_assert_eq!(Value::String(read.wal_mode.as_str().to_owned()), want("walMode"));
+            prop_assert_eq!(Value::Int(read.data_region_bytes >> 20), want("dataRegionMiB"));
+            prop_assert_eq!(read.data_region_bytes & ((1 << 20) - 1), 0);
+            prop_assert_eq!(Value::Int(i64::from(read.thin_client_port)), want("thinClientPort"));
+            prop_assert_eq!(read.instance_name, context().name);
+
+            let unit = file_content(&doc, "/etc/systemd/system/ignite.service");
+            let heap = validated.get_int("heapMiB").unwrap();
+            let jvm: Vec<String> = unit
+                .lines()
+                .filter_map(|l| l.strip_prefix("Environment="))
+                .flat_map(|l| crate::unit::tests::systemd_words(l, false))
+                .filter_map(|w| w.strip_prefix("JVM_OPTS=").map(str::to_owned))
+                .collect();
+            prop_assert_eq!(jvm.len(), 1);
+            let jvm_words: Vec<&str> = jvm[0].split(' ').collect();
+            let xms = format!("-Xms{heap}m");
+            let xmx = format!("-Xmx{heap}m");
+            prop_assert_eq!(&jvm_words[..2], &[xms.as_str(), xmx.as_str()][..]);
+        }
+
         #[test]
         fn arbitrary_strings_are_refused_or_inert(name in "\\PC{0,64}|.{0,16}") {
             if let Ok(rendered) =
