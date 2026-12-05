@@ -9,9 +9,9 @@
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
+use libfuzzer_sys::fuzz_target;
 use quartier_api::{ParameterSpec, ParameterType};
 use quartier_schema::{Schema, Value};
-use libfuzzer_sys::fuzz_target;
 use serde_json::json;
 
 fn params() -> Vec<ParameterSpec> {

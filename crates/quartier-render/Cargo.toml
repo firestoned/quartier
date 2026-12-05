@@ -25,6 +25,7 @@ thiserror.workspace = true
 [dev-dependencies]
 quartier-testkit.workspace = true
 proptest.workspace = true
+regex.workspace = true
 insta.workspace = true
 serde_json.workspace = true
 

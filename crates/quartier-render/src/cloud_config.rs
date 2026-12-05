@@ -287,6 +287,69 @@ pub(crate) mod tests {
         assert_eq!(decode_base64(&base64(&all)), all);
     }
 
+    /// Whether `PyYAML`'s `SafeLoader`, which cloud-init reads user-data with, resolves the
+    /// plain (unquoted) scalar `s` to a string. These are its implicit resolvers (YAML
+    /// 1.1: bool, float, int, merge, null, timestamp, value), from `PyYAML`'s `resolver.py`.
+    pub(crate) fn pyyaml_reads_as_string(s: &str) -> bool {
+        const RESOLVERS: [&str; 7] = [
+            r"^(?:yes|Yes|YES|no|No|NO|true|True|TRUE|false|False|FALSE|on|On|ON|off|Off|OFF)$",
+            r"^(?:[-+]?(?:[0-9][0-9_]*)\.[0-9_]*(?:[eE][-+][0-9]+)?|\.[0-9][0-9_]*(?:[eE][-+][0-9]+)?|[-+]?[0-9][0-9_]*(?::[0-5]?[0-9])+\.[0-9_]*|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$",
+            r"^(?:[-+]?0b[0-1_]+|[-+]?0[0-7_]+|[-+]?(?:0|[1-9][0-9_]*)|[-+]?0x[0-9a-fA-F_]+|[-+]?[1-9][0-9_]*(?::[0-5]?[0-9])+)$",
+            r"^(?:<<)$",
+            r"^(?:~|null|Null|NULL|)$",
+            r"^(?:[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]|[0-9][0-9][0-9][0-9]-[0-9][0-9]?-[0-9][0-9]?(?:[Tt]|[ \t]+)[0-9][0-9]?:[0-9][0-9]:[0-9][0-9](?:\.[0-9]*)?(?:[ \t]*(?:Z|[-+][0-9][0-9]?(?::[0-9][0-9])?))?)$",
+            r"^(?:=)$",
+        ];
+        !RESOLVERS
+            .iter()
+            .any(|r| regex::Regex::new(r).unwrap().is_match(s))
+    }
+
+    #[test]
+    fn the_pyyaml_oracle_knows_yaml_1_1() {
+        for s in [
+            "yes",
+            "ON",
+            "012",
+            "0x1f",
+            "1_000",
+            "190:20",
+            "1.5",
+            "2026-12-05",
+            "~",
+            "<<",
+        ] {
+            assert!(!pyyaml_reads_as_string(s), "{s}");
+        }
+        for s in ["a", "1-2", "6-0", "2026-1-5", "y", "1e3", "ignite-0"] {
+            assert!(pyyaml_reads_as_string(s), "{s}");
+        }
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn base64_round_trips(bytes in proptest::collection::vec(proptest::prelude::any::<u8>(), 0..512)) {
+            proptest::prop_assert_eq!(decode_base64(&base64(&bytes)), bytes);
+        }
+
+        /// A hostname comes back from cloud-init's YAML as the same string: quoted, or a
+        /// plain scalar that none of YAML 1.1's implicit types claims. The generator
+        /// leans on the shapes those types match (digits, dates, octal, hex, booleans).
+        #[test]
+        fn a_hostname_comes_back_as_the_same_string(
+            h in "[a-z0-9]([a-z0-9-]{0,20}[a-z0-9])?|[0-9]{1,8}|[0-9]{4}-[0-9]{2}-[0-9]{2}|0x[0-9a-f]{1,4}|0[0-7]{1,4}|0b[01]{1,6}|yes|no|on|off|true|false|null|[0-9]{1,3}e[0-9]"
+        ) {
+            let text = render(&h, &[]).unwrap();
+            let line = text.lines().find_map(|l| l.strip_prefix("hostname: ")).unwrap();
+            let parsed: serde_json::Value = serde_saphyr::from_str(&text).unwrap();
+            proptest::prop_assert_eq!(&parsed["hostname"], &serde_json::Value::String(h.clone()));
+            if !line.starts_with(['"', '\'']) {
+                proptest::prop_assert_eq!(line, h.as_str());
+                proptest::prop_assert!(pyyaml_reads_as_string(line), "{line} is not a string to cloud-init");
+            }
+        }
+    }
+
     #[test]
     fn an_empty_render_is_a_header_and_fixed_keys() {
         let text = render("vm-0", &[]).unwrap();
