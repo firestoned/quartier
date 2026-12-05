@@ -6,7 +6,7 @@
 
 .PHONY: all help fmt fmt-check lint test deny audit check ci-preempt sbom crds policies cloud-init-schema fuzz build dist dist-darwin \
         dist-chmod image manifests release-assets release-assets-test set-version set-version-test \
-        kind-install kind-create kind-delete kind-down kind-image kind-banlieue-crds kind-deploy kind-up kind-e2e kind-e2e-reconcile kind-e2e-admission \
+        kind-install kind-create kind-delete kind-down kind-image kind-banlieue-crds kind-deploy kind-up kind-e2e kind-e2e-reconcile kind-e2e-admission kind-e2e-post-quantum \
         kind-e2e-ci kind-e2e-logs calm-validate calm-diagrams docs docs-serve docs-clean clean
 
 # kind: a throwaway cluster for the live tier (docs/guides/testing.md).
@@ -305,7 +305,10 @@ kind-e2e-reconcile: kind-up ## Roadmap 03 live (no VM in kind): TemplateNotFound
 kind-e2e-admission: kind-up ## Roadmap 01 live: the installed admission policy refuses every shared invalid case and admits the example (ADR-0012)
 	KUBECONFIG=$(KIND_KUBECONFIG) ./dev/kind/e2e-admission.sh
 
-kind-e2e: kind-e2e-reconcile kind-e2e-admission ## Every live suite against kind (grows with the roadmap)
+kind-e2e-post-quantum: kind-up ## Roadmap 18 live: the controller negotiates X25519MLKEM768 with the API server (ADR-0014)
+	KUBECONFIG=$(KIND_KUBECONFIG) ./dev/kind/e2e-post-quantum.sh
+
+kind-e2e: kind-e2e-reconcile kind-e2e-admission kind-e2e-post-quantum ## Every live suite against kind (grows with the roadmap)
 
 kind-e2e-ci: ## CI shape: $(KIND_E2E_SUITES), cluster state on failure, cluster deleted after
 	@rc=0; $(MAKE) --no-print-directory $(KIND_E2E_SUITES) || rc=$$?; \

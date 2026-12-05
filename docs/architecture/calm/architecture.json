@@ -248,7 +248,7 @@
     },
     {
       "unique-id": "rel-controller-kube-api",
-      "description": "The controller watches AppInstances, AppTemplates, the quartier admission policies and bindings, and the VMs and Secrets it labels, patches instance status, writes Events, and applies the user-data Secret, its reader Role and RoleBinding, the VirtualMachine and the connection Secret as its ServiceAccount (deploy/base/rbac.yaml: Secrets, Roles and RoleBindings cluster-wide until the roadmap 06 RBAC split; admission policies read-only, ADR-0012).",
+      "description": "The controller watches AppInstances, AppTemplates, the quartier admission policies and bindings, and the VMs and Secrets it labels, patches instance status, writes Events, and applies the user-data Secret, its reader Role and RoleBinding, the VirtualMachine and the connection Secret as its ServiceAccount (deploy/base/rbac.yaml: Secrets, Roles and RoleBindings cluster-wide until the roadmap 06 RBAC split; admission policies read-only, ADR-0012). TLS 1.3 on rustls with aws-lc-rs, X25519MLKEM768 offered first; the controller logs the group it negotiates at startup and warns on a classical one (ADR-0014).",
       "relationship-type": {
         "connects": {
           "source": {
@@ -416,7 +416,7 @@
     },
     {
       "unique-id": "rel-vm-artifact-hosts",
-      "description": "First boot: packages from signed repositories, artifacts over https checked against the template's SHA-512 (ADR-0009).",
+      "description": "First boot: packages from signed repositories, artifacts over https checked against the template's SHA-512 (ADR-0009). curl and apt use OpenSSL 3.5 and offer X25519MLKEM768 first; the host decides what it accepts (ADR-0014).",
       "relationship-type": {
         "connects": {
           "source": {
@@ -613,6 +613,7 @@
     "docs/adr/0010-closed-primitives-and-settings-file-refusals.md",
     "docs/adr/0011-the-controllers-vm-path-and-its-rbac.md",
     "docs/adr/0012-admission-policy-installed-with-its-template.md",
-    "docs/adr/0013-the-parameter-vocabulary-and-its-cost-bound.md"
+    "docs/adr/0013-the-parameter-vocabulary-and-its-cost-bound.md",
+    "docs/adr/0014-post-quantum-cryptography.md"
   ]
 }

@@ -165,5 +165,6 @@ nav:
       - "ADR-0011: The controller's VM path, and the RBAC it needs": adr/0011-the-controllers-vm-path-and-its-rbac.md
       - "ADR-0012: The admission policy is installed with its template": adr/0012-admission-policy-installed-with-its-template.md
       - "ADR-0013: The parameter vocabulary, and the cost bound on its admission policy": adr/0013-the-parameter-vocabulary-and-its-cost-bound.md
+      - "ADR-0014: Post-quantum cryptography": adr/0014-post-quantum-cryptography.md
   - Security:
       - Threat model: security/threat-model.md

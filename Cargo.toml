@@ -77,6 +77,8 @@ banlieue-api = { git = "https://github.com/firestoned/banlieue", tag = "v0.6.1",
 proptest = "1"
 insta    = { version = "1", features = ["yaml"] }
 tempfile = "3"
+# Self-signed certificates for the controller's TLS tests; aws-lc-rs, never ring (deny.toml).
+rcgen    = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

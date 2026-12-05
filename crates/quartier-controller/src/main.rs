@@ -42,14 +42,16 @@ async fn main() -> anyhow::Result<()> {
     } else {
         tracing_subscriber::fmt().with_env_filter(filter).init();
     }
-    // aws-lc-rs is the one rustls provider in the graph (deny.toml bans ring).
-    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    // Before any client exists: kube builds its TLS from the process default (ADR-0014).
+    quartier_controller::tls::install_crypto_provider();
 
-    let client = kube::Client::try_default().await?;
+    let config = kube::Config::infer().await?;
+    let client = kube::Client::try_from(config.clone())?;
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
         "quartier-controller starting"
     );
+    quartier_controller::tls::report_api_server_group(&config).await;
     quartier_controller::run(
         client,
         quartier_controller::Settings {
