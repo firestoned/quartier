@@ -13,7 +13,7 @@ cluster address, hostname or credential in a tracked file.
 | Injection corpus | `make check` | No hostile value reaches rendered output as anything but inert data | everywhere, every commit |
 | cloud-init schema | `make cloud-init-schema` | cloud-init itself accepts the rendered example | CI (`e2e.yaml`, `generated` job), any machine with a container runtime |
 | Fuzzing | `make fuzz` | The validator never panics and never accepts what its rules refuse, and the renderer never refuses a validated instance except by rule, never changes the output's shape, and carries every string back exactly, over inputs nobody wrote | every change (the build workflow's `fuzz` job), and on demand |
-| kind | `make kind-e2e` | The CRDs, the controller image, its RBAC and the manifests behave as designed on a real API server, up to the banlieue `VirtualMachine` object | CI on every PR, any laptop with a container runtime |
+| kind | `make kind-e2e` | The CRDs, the controller image, its RBAC and the manifests behave as designed on a real API server, up to the banlieue `VirtualMachine` object; the controller negotiates a post-quantum key exchange with it | CI on every PR, any laptop with a container runtime |
 | Lab hypervisor | by hand | One `AppInstance` becomes a working VM through banlieue, reports `Ready`, and serves a client | before a change to the VM path merges, on a lab cluster with banlieue |
 
 ## Unit, property and golden: `make check`
@@ -27,7 +27,10 @@ cluster address, hostname or credential in a tracked file.
   tested against a local listener.
 - **Post-quantum TLS.** `crates/quartier-controller/tests/post_quantum.rs` pins the rustls
   provider the controller installs: `X25519MLKEM768` is the first key-exchange group it
-  offers (`.claude/rules/post-quantum.md`, roadmap 18).
+  offers (`.claude/rules/post-quantum.md`, roadmap 18), and `src/tls.rs` tests the startup
+  check that reports the group the API server chose, against loopback servers offering the
+  hybrid group, only X25519, and an untrusted certificate
+  ([ADR-0014](../adr/0014-post-quantum-cryptography.md)).
 - **CRD freshness.** `quartier-api` fails a test when `deploy/base/crds/` differs from what the types
   generate; run `make crds` and commit the result.
 - **Property tests** (proptest). On `quartier-schema` (`crates/quartier-schema/src/values.rs`):
@@ -112,6 +115,7 @@ failure, the cluster deleted after).
 | Target | Suite |
 | --- | --- |
 | `make kind-e2e-reconcile` | `dev/kind/e2e-reconcile.sh`: `dev/examples/empty-appinstance.yaml` (a template that does not exist) reports `TemplateNotFound`; before the template's admission policy is installed, the example and `dev/examples/appinstance-invalid-values.yaml` (`heapMiB` above its maximum) report `AdmissionPolicyMissing` with nothing built; once it is, the invalid instance, stored before the policy existed, reports `ValuesInvalid` (the controller validates again whatever admission did), with no VM or user-data Secret and the refused value absent from status; the Ignite example reports `Provisioning` with the user-data Secret, the reader Role and RoleBinding for banlieue's controller and the `VirtualMachine`, all owned by the instance, the VM referencing the Secret and carrying the status's digest; deleting the instance garbage-collects all four. Each at the instance's generation, never `Ready` |
+| `make kind-e2e-post-quantum` | `dev/kind/e2e-post-quantum.sh` ([ADR-0014](../adr/0014-post-quantum-cryptography.md)): the controller's startup line reports that the kind API server negotiated `X25519MLKEM768`, logged at `info`; a classical group or no line fails the suite |
 | `make kind-e2e-admission` | `dev/kind/e2e-admission.sh` (ADR-0012): with `examples/apache-ignite/admission-policy.yaml` installed, the policy type-checks against the `AppInstance` schema without a warning; every case in `dev/examples/apache-ignite-invalid-values.json` is refused on create with the denial the case names and without its value echoed (the same cases the validator refuses in `crates/quartier-cli`'s unit tests); an update to an invalid value is refused; the example is admitted; a `templateRef.name` that is no object name is refused by the CRD schema; and the largest valid instance of `dev/examples/cel-cost-bound.yaml`, a template at the CEL cost bound, is admitted (ADR-0013) |
 
 kind runs no banlieue controller and no hypervisor, so no VM boots here: this tier proves

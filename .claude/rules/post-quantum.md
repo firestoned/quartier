@@ -6,7 +6,8 @@
 > All cryptography quartier adds, configures or ships is post-quantum, or hybrid with a
 > post-quantum half, wherever the peer and the tool allow it. Where they do not yet, the
 > gap is a line in roadmap 18's inventory with what would close it, never silent.
-> Maintainer's rule, 2026-12-03. banlieue holds the same rule (its ADR-0170).
+> Maintainer's rule, 2026-12-03, recorded as ADR-0014. banlieue holds the same rule (its
+> ADR-0170).
 
 ## Key exchange: required now
 
@@ -17,8 +18,11 @@ A recording of today's traffic can be decrypted once a quantum computer exists
   `prefer-post-quantum` feature, so `X25519MLKEM768` is offered first and the classical
   groups only as a fallback for a peer without ML-KEM. Every binary that opens TLS
   installs `rustls::crypto::aws_lc_rs::default_provider()` before any client exists (as
-  `crates/quartier-controller/src/main.rs` does) and carries a test that the first group
-  is `X25519MLKEM768` (`crates/quartier-controller/tests/post_quantum.rs`).
+  `crates/quartier-controller/src/main.rs` does, through `tls::install_crypto_provider`)
+  and carries a test that the first group is `X25519MLKEM768`
+  (`crates/quartier-controller/tests/post_quantum.rs`). A long-running client logs the
+  group its server negotiated, as the controller does for the API server
+  (`tls::report_api_server_group`, proven in kind by `make kind-e2e-post-quantum`).
 - **No crypto library without a post-quantum path.** `ring` and `openssl-sys` are banned
   in `deny.toml`; `cargo deny check` (in `make check`) fails if either returns. A new
   crate or tool that does cryptography is checked for ML-KEM before it is added.

@@ -34,6 +34,7 @@
 
 pub mod decide;
 pub mod objects;
+pub mod tls;
 
 use std::sync::Arc;
 use std::time::Duration;

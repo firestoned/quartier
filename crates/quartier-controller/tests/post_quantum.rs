@@ -4,7 +4,9 @@
 //! (`.claude/rules/post-quantum.md`, roadmap 18).
 //!
 //! `main` installs `rustls::crypto::aws_lc_rs::default_provider()` before the
-//! kube client exists, and kube's TLS uses the process default. These tests pin
+//! kube client exists (`tls::install_crypto_provider`), and kube's TLS uses the
+//! process default. What a real API server negotiates is logged at startup and
+//! proven in kind (`make kind-e2e-post-quantum`, ADR-0014). These tests pin
 //! what that provider offers, so a change that drops the workspace's
 //! `prefer-post-quantum` feature, or swaps in a provider without ML-KEM
 //! (`ring` cannot do it), fails here rather than silently downgrading every

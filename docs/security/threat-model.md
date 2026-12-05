@@ -5,7 +5,7 @@
 
 **Status:** living document, never finished: it is walked in full after every implemented decision.  
 **Created:** 2026-11-30  
-**Last full pass:** 2026-12-05, against [ADR-0001](../adr/0001-record-architecture-decisions.md) to [ADR-0013](../adr/0013-the-parameter-vocabulary-and-its-cost-bound.md)  
+**Last full pass:** 2026-12-05, against [ADR-0001](../adr/0001-record-architecture-decisions.md) to [ADR-0014](../adr/0014-post-quantum-cryptography.md)  
 **Scope:** what is built, and the planned controls the ADRs commit to, each marked *planned* with its roadmap. A control is cited by file only when that file implements it today.  
 **History:** the record of each pass (what changed, what was proven) is in this file's git history.
 
@@ -37,6 +37,13 @@ never runs out of the API server's CEL budget on a valid instance
 the controller. Two controls the ADRs commit to are not in place yet and are the largest gaps:
 the controller's RBAC is cluster-wide on Secrets, Roles and RoleBindings until the roadmap 06
 split (TB-2, R-6), and the user-data Secret lives in the customer's namespace (TB-2, R-9).
+
+Traffic is also assumed to be recorded today for decryption by a future quantum computer.
+Every key exchange quartier configures offers the hybrid `X25519MLKEM768` first, the controller
+logs the group the API server chose, and CI proves it against a real API server
+([ADR-0014](../adr/0014-post-quantum-cryptography.md)). What is not post-quantum is listed in
+section 6's cryptography table: Ignite's own ports carry no TLS at all (R-10), and every
+signature in the supply chain is classical (R-12 to R-14).
 
 ## 2. Components
 
@@ -81,6 +88,7 @@ split (TB-2, R-6), and the user-data Secret lives in the customer's namespace (T
 | Platform operator | Trusted | Installs quartier and banlieue, holds cluster-admin. Out of scope as an attacker |
 | Attacker with a guest shell | Hostile | Reached the VM through the application, a stolen login certificate (from roadmap 10) or a malicious client. Wants root, persistence, or a pivot |
 | Network attacker on the VM's egress | Hostile | Sits between the VM and a package mirror or artifact host at first boot |
+| Recording adversary | Hostile, patient | Records encrypted traffic today to decrypt it once a large enough quantum computer exists ("harvest now, decrypt later"); later, forges classical signatures. Defeated for confidentiality by a post-quantum key exchange on the recorded link |
 | Another tenant | Authenticated, not trusted | A customer in another namespace; wants to read or affect someone else's instance |
 
 ## 5. Trust boundaries
@@ -145,6 +153,7 @@ not built; the residue is in section 8 or with the roadmap named.
 | The controller's token used to delete or weaken admission policies, quartier's own or banlieue's `banlieue-virtualmachine-userdata-authorization` | E/T | The controller only reads admission policies and bindings (`deploy/base/rbac.yaml`); the template's installer writes them ([ADR-0012](../adr/0012-admission-policy-installed-with-its-template.md)). RBAC could not have narrowed writes to `quartier-template-*`, which is why the controller holds none |
 | Status forged by someone other than the controller | S/T | `appinstances/status` is a subresource; Kubernetes RBAC decides who patches it |
 | Objects left behind after an instance is deleted | D/I | Every object the controller writes carries a controller owner reference to the instance; garbage collection removes them, no finalizer (`crates/quartier-controller/src/lib.rs`), proven by `make kind-e2e-reconcile` |
+| The controller's API traffic (status, user-data Secrets, Events) recorded now and decrypted later | I | TLS 1.3 on rustls with `aws-lc-rs`, `X25519MLKEM768` offered first and classical groups only as a fallback (`Cargo.toml`, `install_crypto_provider` in `crates/quartier-controller/src/tls.rs`, order pinned by `crates/quartier-controller/tests/post_quantum.rs`); `ring` and `openssl-sys` banned (`deny.toml`). The controller logs the group the API server negotiated at startup and warns when it is classical (`report_api_server_group` in `tls.rs`); `make kind-e2e-post-quantum` fails unless a real API server negotiates `X25519MLKEM768` ([ADR-0014](../adr/0014-post-quantum-cryptography.md)). An API server that offers no ML-KEM is the operator's: the warning says so, and the controller runs |
 | Controller unavailable | D | One replica (`deploy/base/deployment.yaml`); a VM keeps serving without it. Leader election and more replicas are roadmap 06 (R-8) |
 
 ### TB-3: rendered user-data → the VM's first boot (the load-bearing one)
@@ -154,7 +163,7 @@ not built; the residue is in section 8 or with the roadmap named.
 | A customer value becomes a command, a unit or a cloud-config key | E | No string templates ([ADR-0004](../adr/0004-no-string-template-engine.md)): cloud-config is a typed struct serialized by serde-saphyr, file contents travel base64 in `write_files`, `runcmd` is fixed argv arrays built from primitives only, beginning `set -e` (`crates/quartier-render/src/cloud_config.rs`); `serde_yaml` banned (`deny.toml`). The closed primitive set ([ADR-0010](../adr/0010-closed-primitives-and-settings-file-refusals.md)): paths normalized and allow-listed per application, modes never setuid or world-writable (`crates/quartier-render/src/primitives.rs`); units serialized by the renderer, `ExecStart` an argv vector, control characters refused, never root, a fixed hardening block (`crates/quartier-render/src/unit.rs`). Golden snapshots pin the output (`crates/quartier-render/src/snapshots/`) |
 | A value in Spring XML evaluated as an expression or placeholder | E | The Ignite settings file is built element by element with quick-xml, which escapes it, and a value holding `#{`, `${`, a control character or a Unicode noncharacter, or over 255 bytes, is refused (`crates/quartier-render/src/ignite.rs`, ADR-0010) |
 | A settings upload carries an XML entity, an `import` or a bean that runs code | E | No upload path exists: the `AppInstance` has no field for one. Planned (roadmap 02): parsed, allow-listed and re-serialized with quick-xml; the customer's bytes never reach the VM ([ADR-0003](../adr/0003-trusted-template-untrusted-instance-closed-vocabulary.md)) |
-| A renderer bug that only the fuzzer would find | E | Property tests on the validator (`crates/quartier-schema/src/values.rs`) and renderer (`crates/quartier-render/src/lib.rs`); a cargo-fuzz target on the validator (`fuzz/fuzz_targets/validate.rs`, `make fuzz`, on demand). Planned (roadmap 02): a renderer fuzz target and fuzzing in CI. `#![forbid(unsafe_code)]` in both crates and `unsafe_code = "forbid"` workspace-wide (`Cargo.toml`) |
+| A renderer bug that only the fuzzer would find | E | Property tests on the validator (`crates/quartier-schema/src/values.rs`) and renderer (`crates/quartier-render/src/lib.rs`); parse(render(x)) recovers x for every serializer (property tests in `crates/quartier-render/src`); cargo-fuzz targets on the validator and the renderer (`fuzz/fuzz_targets/validate.rs`, `render.rs`), run on every change (the `fuzz` job in `.github/workflows/build.yaml`). `#![forbid(unsafe_code)]` in both crates and `unsafe_code = "forbid"` workspace-wide (`Cargo.toml`) |
 | Rendered cloud-config that cloud-init reads differently from what the renderer meant | T | `make cloud-init-schema` renders every example and runs cloud-init's own `cloud-init schema` on it in a Debian 13 container, in CI (`e2e.yaml`, `generated` job); cloud-init's parsing quirks (headers, Jinja, merge keys, document markers) are corpus entries |
 | A render context field (namespace, name, hostname) carrying structure | E/T | Refused unless DNS-shaped (`crates/quartier-render/src/lib.rs`); the corpus runs through every context field |
 | A secret placed in user-data, readable to anyone who can read the Secret or the VM's metadata | I | Rule: user-data carries no secret, and the Ignite template's carries none. Identity arrives through SPIRE with a one-time token (planned, roadmap 09) |
@@ -166,6 +175,8 @@ not built; the residue is in section 8 or with the roadmap named.
 | --- | --- | --- |
 | A substituted artifact | T/E | `curl` restricted to `https` (redirects included) and TLS 1.2 or later, then `sha512sum --check --strict` against the template's pin before the archive is unpacked; `set -e` stops the boot on a mismatch (`crates/quartier-render/src/cloud_config.rs`, [ADR-0009](../adr/0009-interim-first-boot-install.md)). The download itself is R-1 |
 | A substituted package | T/E | The distribution's repository signatures; R-1 |
+| A download recorded now and decrypted later | I | Nothing confidential crosses: packages and artifacts are public files. `curl` and apt both do TLS through OpenSSL 3.5 on Debian 13 and offer `X25519MLKEM768` first (verified 2026-12-05, roadmap 18); the host decides (`archive.apache.org` answers classically). Debian 13's default apt sources are plain `http`, with integrity from the archive's signatures |
+| A substituted package or artifact once classical signatures can be forged | T/E | Artifacts: SHA-512 pins, which quantum search does not break. Packages: the archive's OpenPGP signatures are classical, R-12 |
 | Mirror or host unreachable | D | The workload never starts and the instance stays `ProbeFailing`. A replacement deletes the old VM first today, so the outage covers the old VM too; rolling replacement is roadmap 04 |
 
 ### TB-5: application client → the VM
@@ -211,6 +222,25 @@ interactive access through quartier at all.
 | A VM claims another tenant's telemetry attributes | S | Planned: the gateway stamps tenant and VM attributes from the credential, not the payload |
 | Telemetry flood | D | Planned: rate and cardinality limits at the gateway |
 
+### Cryptography on each link
+
+What each link uses today, for harvest now, decrypt later (confidentiality, which a recording
+defeats later) and for signatures (integrity, which a quantum computer defeats only from the
+day it exists) ([ADR-0014](../adr/0014-post-quantum-cryptography.md), roadmap 18's inventory).
+
+| Link | Key exchange | Authentication and integrity | Post-quantum today |
+| --- | --- | --- | --- |
+| Controller → Kubernetes API (TB-2) | TLS 1.3, `X25519MLKEM768` first (rustls on `aws-lc-rs`), logged at startup, proven in kind | The API server's certificate (the cluster's CA); the ServiceAccount token | Key exchange yes, when the API server offers ML-KEM (Kubernetes on Go 1.24 or later does by default); certificates classical |
+| Customer, author → Kubernetes API (TB-1, TB-8) | Whatever their client offers (kubectl on Go 1.24 or later offers `X25519MLKEM768`) | The cluster's authentication | Not quartier's to configure (section 9) |
+| banlieue → the VM (TB-3) | banlieue's (its ADR-0170) | banlieue's | banlieue's |
+| VM → artifact hosts (TB-4) | TLS 1.2 or later from `curl` on OpenSSL 3.5, `X25519MLKEM768` first; the host decides | SHA-512 pin per artifact | Offered; `archive.apache.org` answers classically. Pins hold |
+| VM → Debian mirror (TB-4) | None: `http` by default (apt's https offers `X25519MLKEM768` first) | OpenPGP signatures on the archive | No; nothing confidential crosses. Signatures classical, R-12 |
+| Controller → VM, readiness probe | None: a TCP connect, no data | None | Nothing to protect |
+| Application client → VM (TB-5) | None: Ignite's ports are plaintext | None | No, R-10 |
+| Release images and binaries | n/a | Cosign keyless signatures and build provenance (Sigstore, ECDSA) | No, R-13 |
+| Source | n/a | Signed commits (the maintainer's OpenPGP key) | No, R-14 |
+| Digests | n/a | SHA-256 (policy and user-data digests), SHA-512 (artifact pins) | Yes |
+
 ## 7. Hardening that exists today
 
 - Fail closed: `Ready=True` only after the first service port answers; every refusal builds
@@ -239,6 +269,10 @@ interactive access through quartier at all.
   banlieue reader grant is one `get` on one Secret (`crates/quartier-controller/src/objects.rs`).
 - The controller pod runs as non-root with a read-only root filesystem, no capabilities and
   `RuntimeDefault` seccomp, in a `restricted` namespace (`deploy/base/`).
+- Post-quantum key exchange on the controller's one network link: rustls on `aws-lc-rs`,
+  `X25519MLKEM768` first, the negotiated group logged at startup and proven against a real
+  API server in CI (`crates/quartier-controller/src/tls.rs`, `make kind-e2e-post-quantum`,
+  [ADR-0014](../adr/0014-post-quantum-cryptography.md)); no MD5 or SHA-1 anywhere.
 - No `unsafe` in the workspace (`Cargo.toml`), forbidden again in the security core.
 - Supply chain: a license allow-list, unknown registries and git sources denied, `openssl-sys`,
   `ring` and `serde_yaml` banned (`deny.toml`), CycloneDX SBOMs (`make sbom`), release manifests
@@ -259,10 +293,16 @@ interactive access through quartier at all.
 | R-9 | The user-data Secret sits in the customer's namespace: a customer able to write Secrets there could alter it between the controller's apply and banlieue's read, and it would run as root on first boot. The controller re-applies it each reconcile and the VM carries the digest annotation, but banlieue does not verify it | The VM is the customer's own, in their own namespace; the window is short; no other tenant is reachable through it | Roadmap 07 (B1: banlieue verifying the digest, or reading user-data on its own authority) or a controller-owned namespace for user-data, whichever lands first |
 | R-10 | Ignite's thin client, discovery and communication ports listen unauthenticated and unencrypted on the VM's address; anything that can reach it, any pod on the cluster network included, can read and write the node's data | The first slice proves the path; the network the machine class attaches bounds who can reach it | Roadmaps 09 and 10 (workload identity, mTLS and access) |
 | R-11 | Closed 2026-12-05 by [ADR-0013](../adr/0013-the-parameter-vocabulary-and-its-cost-bound.md). It read: a template whose policy exceeds the API server's CEL budget, with no estimate up front. Measured, such a policy installs and then denies valid instances at runtime; the template check now bounds the cost and refuses it (TB-1, TB-8) | n/a | n/a |
+| R-12 | Debian's archive is signed with classical OpenPGP keys; once those can be forged, a party on the VM's egress could serve a substituted package (TB-4) | A forgery needs a quantum computer at the time of the attack, not a recording; nothing post-quantum exists in Debian's signing yet | Debian's archive keys gain a post-quantum algorithm, or roadmap 08's images (installed at build time, not at boot) |
+| R-13 | Release images and binaries are signed with Cosign keyless signatures and GitHub build provenance, both classical (ECDSA through Sigstore) | Same reason; Sigstore offers no ML-DSA or hybrid signature yet | Sigstore issues and verifies ML-DSA or hybrid signatures |
+| R-14 | Commits are signed with the maintainer's classical OpenPGP key | Same reason; GnuPG's post-quantum keys are not verified by GitHub | GitHub verifies OpenPGP post-quantum (or hybrid) commit signatures |
 
 ## 9. Assumptions and out of scope
 
 - banlieue, the Kubernetes API server, the hypervisors and the platform operator are trusted.
+- The key exchange of clients quartier does not build (kubectl, operators' tools) and of the
+  API server itself is their operators' to configure; quartier offers the hybrid group first and
+  reports what it got.
 - VMs owned by other teams, an in-guest agent and arbitrary manifests rendered into the cluster
   are out of scope for quartier.
 - The application's own vulnerabilities are the template's to track; the weekly rebuild is how a
