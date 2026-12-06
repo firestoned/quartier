@@ -166,5 +166,6 @@ nav:
       - "ADR-0012: The admission policy is installed with its template": adr/0012-admission-policy-installed-with-its-template.md
       - "ADR-0013: The parameter vocabulary, and the cost bound on its admission policy": adr/0013-the-parameter-vocabulary-and-its-cost-bound.md
       - "ADR-0014: Post-quantum cryptography": adr/0014-post-quantum-cryptography.md
+      - "ADR-0015: Settings-file ingest: an upload becomes parameter values": adr/0015-settings-file-ingest.md
   - Security:
       - Threat model: security/threat-model.md

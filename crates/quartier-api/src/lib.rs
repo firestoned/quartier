@@ -11,7 +11,10 @@ pub mod crd;
 pub mod instance;
 pub mod template;
 
-pub use instance::{AppInstance, AppInstanceSpec, AppInstanceStatus, Condition, TemplateRef};
+pub use instance::{
+    AppInstance, AppInstanceSpec, AppInstanceStatus, Condition, ConfigMapKeyRef, SettingsSource,
+    TemplateRef,
+};
 pub use template::{
     AppTemplate, AppTemplateSpec, ArtifactSpec, MachineSpec, ParameterSpec, ParameterType,
     StateClass, WorkloadKind, WorkloadSpec,

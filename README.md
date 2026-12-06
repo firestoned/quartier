@@ -29,8 +29,11 @@ cloud-init user-data itself from typed data, and creates a banlieue `VirtualMach
   parameter schema and nothing else
   ([ADR-0003](docs/adr/0003-trusted-template-untrusted-instance-closed-vocabulary.md)).
 - **Closed vocabulary.** Customers never supply cloud-config, scripts or raw files. A settings
-  upload (not built yet) will be parsed, checked against an allow-list and re-serialized by the
-  controller ([ADR-0010](docs/adr/0010-closed-primitives-and-settings-file-refusals.md)).
+  file in the application's own format (Ignite's Spring XML) is parsed against a closed grammar
+  into values for the template's parameters, which are then checked and rendered like any other;
+  the file never reaches the VM
+  ([ADR-0010](docs/adr/0010-closed-primitives-and-settings-file-refusals.md),
+  [ADR-0015](docs/adr/0015-settings-file-ingest.md)).
 - **No string templates.** Every output format (cloud-config, Ignite's XML, collector YAML) is
   built from typed structures and serialized, so escaping is the serializer's job
   ([ADR-0004](docs/adr/0004-no-string-template-engine.md)).
@@ -87,7 +90,8 @@ cluster writes and reads, and a changed value replaces the VM and serves again.
 | Workspace, CRD types, generated CRDs (`make crds`, a unit test fails on a stale file), raw manifests, the kind tier, CI | done (roadmap 00) |
 | The validator: the closed parameter vocabulary (bounds, patterns, locked values), a cost bound that keeps every template's admission policy within the API server's CEL limits; property tests, the injection corpus, a cargo-fuzz target run in CI (`quartier-schema`) | done (roadmap 01, ADR-0013) |
 | The CEL admission policy generated from a template (`quartier template policy`, `make policies`), installed with the template; the controller refuses to build until it is installed and current | done (roadmap 01, ADR-0012, ADR-0013); kind proves it against a real API server, a template at the cost bound included (`make kind-e2e-admission`) |
-| The renderer: closed primitives, cloud-config and Ignite's Spring XML from typed data, claims, golden snapshots, the injection corpus through every string slot, `cloud-init schema` in CI (`quartier-render`) | implemented for the Ignite template (roadmap 02); settings-file ingest not started |
+| The renderer: closed primitives, cloud-config and Ignite's Spring XML from typed data, claims, golden snapshots, the injection corpus through every string slot, `cloud-init schema` in CI (`quartier-render`) | done for the Ignite template (roadmap 02), with property tests and fuzz targets in CI |
+| Settings-file ingest: Ignite's Spring XML into parameter values, from `quartier instance from-settings` or a labelled ConfigMap the instance names | done (roadmap 02, ADR-0015); kind proves the ConfigMap route (`make kind-e2e-settings`) |
 | The controller: template lookup, validation, render, user-data Secret, banlieue `VirtualMachine`, TCP probe, connection Secret, `Ready=True` with `Serving` | implemented (roadmap 03); kind proves it up to the `VirtualMachine` object (`make kind-e2e`); proven end to end on the lab hypervisor (ADR-0011) |
 | Post-quantum key exchange: the controller offers `X25519MLKEM768` first, logs the group the API server chose, and kind proves it (`make kind-e2e-post-quantum`); the guest's downloads offer it too; every classical signature inventoried | in progress (roadmap 18, ADR-0014); Ignite's own ports wait on roadmap 09's TLS |
 | Lifecycle (replicas, rolling replacement, weekly rebuild, retained disks), composition, hardening and the RBAC split | planned (roadmaps 04 to 06) |

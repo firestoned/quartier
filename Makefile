@@ -6,7 +6,7 @@
 
 .PHONY: all help fmt fmt-check lint test deny audit check ci-preempt sbom crds policies cloud-init-schema fuzz build dist dist-darwin \
         dist-chmod image manifests release-assets release-assets-test set-version set-version-test \
-        kind-install kind-create kind-delete kind-down kind-image kind-banlieue-crds kind-deploy kind-up kind-e2e kind-e2e-reconcile kind-e2e-admission kind-e2e-post-quantum \
+        kind-install kind-create kind-delete kind-down kind-image kind-banlieue-crds kind-deploy kind-up kind-e2e kind-e2e-reconcile kind-e2e-admission kind-e2e-post-quantum kind-e2e-settings \
         kind-e2e-ci kind-e2e-logs calm-validate calm-diagrams docs docs-serve docs-clean clean
 
 # kind: a throwaway cluster for the live tier (docs/guides/testing.md).
@@ -127,12 +127,13 @@ cloud-init-schema: ## Render every example template and validate its user-data w
 
 comma := ,
 FUZZ_SECONDS ?= 60
-FUZZ_TARGETS ?= validate render
+FUZZ_TARGETS ?= validate render ingest
 
 fuzz: ## Run each cargo-fuzz target for FUZZ_SECONDS (needs a nightly toolchain; installs cargo-fuzz if missing). CI runs it on every change
 	@command -v cargo-fuzz >/dev/null 2>&1 || cargo install cargo-fuzz --locked --version $(CARGO_FUZZ_VERSION)
 	@for t in $(FUZZ_TARGETS); do \
-	  (cd fuzz && cargo +nightly fuzz run $$t -- -max_total_time=$(FUZZ_SECONDS)) || exit 1; \
+	  dict=; [ -f fuzz/$$t.dict ] && dict=-dict=$$t.dict; \
+	  (cd fuzz && cargo +nightly fuzz run $$t -- -max_total_time=$(FUZZ_SECONDS) $$dict) || exit 1; \
 	done
 
 # ----- Supply chain ----------------------------------------------------------
@@ -308,7 +309,10 @@ kind-e2e-admission: kind-up ## Roadmap 01 live: the installed admission policy r
 kind-e2e-post-quantum: kind-up ## Roadmap 18 live: the controller negotiates X25519MLKEM768 with the API server (ADR-0014)
 	KUBECONFIG=$(KIND_KUBECONFIG) ./dev/kind/e2e-post-quantum.sh
 
-kind-e2e: kind-e2e-reconcile kind-e2e-admission kind-e2e-post-quantum ## Every live suite against kind (grows with the roadmap)
+kind-e2e-settings: kind-up ## ADR-0015 live: an instance built from Ignite XML in a labelled ConfigMap, re-rendered on edit, refused when hostile
+	KUBECONFIG=$(KIND_KUBECONFIG) ./dev/kind/e2e-settings.sh
+
+kind-e2e: kind-e2e-reconcile kind-e2e-admission kind-e2e-post-quantum kind-e2e-settings ## Every live suite against kind (grows with the roadmap)
 
 kind-e2e-ci: ## CI shape: $(KIND_E2E_SUITES), cluster state on failure, cluster deleted after
 	@rc=0; $(MAKE) --no-print-directory $(KIND_E2E_SUITES) || rc=$$?; \

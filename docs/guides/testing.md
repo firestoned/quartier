@@ -45,7 +45,13 @@ cluster address, hostname or credential in a tracked file.
   that comes back from cloud-init's YAML as the same string, checked against PyYAML's YAML 1.1
   implicit types (`cloud_config.rs`); argv words and environment values through systemd's
   quoting, with no live escape, specifier or variable (`unit.rs`); any cluster name the renderer
-  accepts through the Spring XML and attribute normalization (`ignite.rs`).
+  accepts through the Spring XML and attribute normalization (`ignite.rs`). The settings ingest
+  (`ingest.rs`, [ADR-0015](../adr/0015-settings-file-ingest.md)): any set of the values a file can
+  carry, written as a customer would, comes back exactly; arbitrary bytes never panic it; every
+  refusal class (doctype, entity, processing instruction, CDATA, text, an unknown or
+  template-owned property, a foreign bean class, a duplicate, a Spring opener, size, depth,
+  encoding) has a unit test asserting its rule; and the injection corpus goes through its string
+  slots, refused or inert.
 - **Golden snapshots** (insta) pin the Ignite template's rendered user-data, its two systemd units
   and its Spring XML (`crates/quartier-render/src/snapshots/`). A change shows as a snapshot diff in
   review; `cargo insta review` accepts it. `crates/quartier-render/tests/ignite_example.rs` renders
@@ -75,14 +81,18 @@ It is the regression suite for every later template
 
 ## Fuzzing: `make fuzz`
 
-Two cargo-fuzz targets live in `fuzz/`. `validate` (`fuzz/fuzz_targets/validate.rs`) feeds
+Three cargo-fuzz targets live in `fuzz/`. `validate` (`fuzz/fuzz_targets/validate.rs`) feeds
 arbitrary bytes, as JSON values, through `quartier_schema::validate` against a fixed parameter set,
 and checks that it never panics and that anything accepted keeps every string rule. `render`
 (`fuzz/fuzz_targets/render.rs`) builds an instance of the Ignite example from the bytes (a few
 choose the numbers, the rest is `clusterName`, widened to any string the XML accepts), validates
 and renders it, and checks that the only refusal is the renderer's rule for `clusterName`, that
 the cloud-config keeps its shape, and that the Spring XML parses with no doctype, comment, CDATA
-or processing instruction and carries `clusterName` back exactly. They need a nightly toolchain;
+or processing instruction and carries `clusterName` back exactly. `ingest`
+(`fuzz/fuzz_targets/ingest.rs`) feeds the bytes to the settings ingest, either as a whole file
+or inside one of the grammar's beans, with `fuzz/ingest.dict` naming the grammar for libFuzzer,
+and checks that anything accepted is values of the right types for the parameters a file may set,
+which then validate and render or are refused by rule. They need a nightly toolchain;
 `make fuzz` installs the pinned `cargo-fuzz` if it is missing:
 
 ```bash
@@ -91,8 +101,8 @@ make fuzz FUZZ_SECONDS=600
 ```
 
 CI runs every target for 60 seconds on every change (the `fuzz` job in
-`.github/workflows/build.yaml`) and keeps a crashing input as the `fuzz-artifacts` artifact. The
-settings-file ingest gets its target with that work (roadmap 02). A crash is minimised, added as a regression test (and to the
+`.github/workflows/build.yaml`) and keeps a crashing input as the `fuzz-artifacts` artifact. A
+target's `fuzz/<target>.dict`, when there is one, is passed as its dictionary. A crash is minimised, added as a regression test (and to the
 injection corpus if it is a new class), then fixed.
 
 ## Rendered cloud-config against cloud-init's schema: `make cloud-init-schema`
@@ -115,6 +125,7 @@ failure, the cluster deleted after).
 | Target | Suite |
 | --- | --- |
 | `make kind-e2e-reconcile` | `dev/kind/e2e-reconcile.sh`: `dev/examples/empty-appinstance.yaml` (a template that does not exist) reports `TemplateNotFound`; before the template's admission policy is installed, the example and `dev/examples/appinstance-invalid-values.yaml` (`heapMiB` above its maximum) report `AdmissionPolicyMissing` with nothing built; once it is, the invalid instance, stored before the policy existed, reports `ValuesInvalid` (the controller validates again whatever admission did), with no VM or user-data Secret and the refused value absent from status; the Ignite example reports `Provisioning` with the user-data Secret, the reader Role and RoleBinding for banlieue's controller and the `VirtualMachine`, all owned by the instance, the VM referencing the Secret and carrying the status's digest; deleting the instance garbage-collects all four. Each at the instance's generation, never `Ready` |
+| `make kind-e2e-settings` | `dev/kind/e2e-settings.sh` ([ADR-0015](../adr/0015-settings-file-ingest.md)): `examples/apache-ignite/appinstance-settings.yaml`, an instance whose settings are Ignite XML in a labelled ConfigMap, is built with exactly the user-data the CLI renders for the same file (`quartier instance from-settings`, then `template render`); removing the label gives `SettingsNotFound`; an edit to the labelled ConfigMap re-renders it; a file with a Spring expression gives `SettingsInvalid` without the expression in status |
 | `make kind-e2e-post-quantum` | `dev/kind/e2e-post-quantum.sh` ([ADR-0014](../adr/0014-post-quantum-cryptography.md)): the controller's startup line reports that the kind API server negotiated `X25519MLKEM768`, logged at `info`; a classical group or no line fails the suite |
 | `make kind-e2e-admission` | `dev/kind/e2e-admission.sh` (ADR-0012): with `examples/apache-ignite/admission-policy.yaml` installed, the policy type-checks against the `AppInstance` schema without a warning; every case in `dev/examples/apache-ignite-invalid-values.json` is refused on create with the denial the case names and without its value echoed (the same cases the validator refuses in `crates/quartier-cli`'s unit tests); an update to an invalid value is refused; the example is admitted; a `templateRef.name` that is no object name is refused by the CRD schema; and the largest valid instance of `dev/examples/cel-cost-bound.yaml`, a template at the CEL cost bound, is admitted (ADR-0013) |
 

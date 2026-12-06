@@ -1,0 +1,56 @@
+# Copyright (c) 2026 Erick Bourgeois, quartier
+# SPDX-License-Identifier: Apache-2.0
+#
+# The same single-node Ignite as appinstance.yaml, with its settings in Ignite's own Spring
+# XML in a ConfigMap (ADR-0015). Customer data, untrusted: the controller reads only the
+# properties the settings ingest maps to the apache-ignite template's parameters, refuses
+# anything else, and validates the result with spec.values (a parameter set in both is
+# refused). The XML never reaches the VM. The ConfigMap must carry the label
+# quartier.io/settings: "true", which is what the controller watches: an edit re-renders the
+# instance. heapMiB is not in Ignite's XML (it is a JVM option), so it stays in values.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: orders-settings
+  namespace: default
+  labels:
+    quartier.io/settings: "true"
+data:
+  ignite.xml: |
+    <?xml version="1.0" encoding="UTF-8"?>
+    <beans xmlns="http://www.springframework.org/schema/beans">
+        <bean id="ignite.cfg" class="org.apache.ignite.configuration.IgniteConfiguration">
+            <property name="userAttributes">
+                <map>
+                    <entry key="quartier.io/cluster-name" value="orders"/>
+                </map>
+            </property>
+            <property name="dataStorageConfiguration">
+                <bean class="org.apache.ignite.configuration.DataStorageConfiguration">
+                    <property name="walMode" value="LOG_ONLY"/>
+                    <property name="defaultDataRegionConfiguration">
+                        <bean class="org.apache.ignite.configuration.DataRegionConfiguration">
+                            <property name="persistenceEnabled" value="true"/>
+                            <property name="maxSize" value="1073741824"/>
+                        </bean>
+                    </property>
+                </bean>
+            </property>
+        </bean>
+    </beans>
+---
+apiVersion: quartier.io/v1alpha1
+kind: AppInstance
+metadata:
+  name: orders-cache-xml
+  namespace: default
+spec:
+  templateRef:
+    name: apache-ignite
+    version: 2.17.0-1
+  values:
+    heapMiB: 2048
+  settingsFrom:
+    configMapKeyRef:
+      name: orders-settings
+      key: ignite.xml
