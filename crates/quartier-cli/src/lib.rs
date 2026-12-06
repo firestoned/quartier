@@ -388,7 +388,7 @@ mod tests {
         assert_eq!(docs.len(), 2);
         assert_eq!(serde_json::Value::Array(docs), expected.objects);
         assert!(
-            out.contains("version 2.17.0-1"),
+            out.contains("version 2.17.0-2"),
             "the header names the version"
         );
     }
@@ -483,7 +483,7 @@ mod tests {
         assert_eq!(instance.metadata.name.as_deref(), Some("orders-cache"));
         assert_eq!(instance.metadata.namespace.as_deref(), Some("tenant-a"));
         assert_eq!(instance.spec.template_ref.name, "apache-ignite");
-        assert_eq!(instance.spec.template_ref.version, "2.17.0-1");
+        assert_eq!(instance.spec.template_ref.version, "2.17.0-2");
         assert_eq!(
             serde_json::to_value(&instance.spec.values).unwrap(),
             serde_json::json!({
@@ -503,13 +503,13 @@ mod tests {
     #[test]
     fn from_settings_merges_values_and_refuses_a_conflict() {
         let extra = file(
-            "apiVersion: quartier.io/v1alpha1\nkind: AppInstance\nmetadata:\n  name: x\nspec:\n  templateRef:\n    name: apache-ignite\n    version: 2.17.0-1\n  values:\n    heapMiB: 2048\n",
+            "apiVersion: quartier.io/v1alpha1\nkind: AppInstance\nmetadata:\n  name: x\nspec:\n  templateRef:\n    name: apache-ignite\n    version: 2.17.0-2\n  values:\n    heapMiB: 2048\n",
         );
         let (result, out) = from_settings(&["--name", "a", "--values", path_str(extra.path())]);
         result.expect("merges");
         assert!(out.contains("heapMiB: 2048"), "{out}");
         let clash = file(
-            "apiVersion: quartier.io/v1alpha1\nkind: AppInstance\nmetadata:\n  name: x\nspec:\n  templateRef:\n    name: apache-ignite\n    version: 2.17.0-1\n  values:\n    walMode: FSYNC\n",
+            "apiVersion: quartier.io/v1alpha1\nkind: AppInstance\nmetadata:\n  name: x\nspec:\n  templateRef:\n    name: apache-ignite\n    version: 2.17.0-2\n  values:\n    walMode: FSYNC\n",
         );
         let (result, out) = from_settings(&["--name", "a", "--values", path_str(clash.path())]);
         let err = format!("{:#}", result.expect_err("a conflict"));
@@ -594,7 +594,7 @@ mod tests {
             "{result:?}"
         );
         if result.is_ok() {
-            assert!(out.contains("apache-ignite 2.17.0-1 ok"), "{out}");
+            assert!(out.contains("apache-ignite 2.17.0-2 ok"), "{out}");
         }
     }
 
@@ -632,7 +632,7 @@ mod tests {
     fn render_refuses_an_instance_of_another_version() {
         let text = std::fs::read_to_string(example_values())
             .unwrap()
-            .replace("version: 2.17.0-1", "version: 9.9.9");
+            .replace("version: 2.17.0-2", "version: 9.9.9");
         let i = file(&text);
         let (result, out) = run_args(&[
             "quartier",

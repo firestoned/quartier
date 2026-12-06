@@ -3,13 +3,17 @@
 
 # 18: Post-quantum cryptography (D0)
 
-**Status: in progress.** Verified 2026-12-03 and 2026-12-05: the controller's only network
-link today (the Kubernetes API) is post-quantum, proven against a real API server in CI,
-and the guest's download clients offer the hybrid group first. What the VM serves and every
-signature in the supply chain are not post-quantum yet. The decision is
-[ADR-0014](../../docs/adr/0014-post-quantum-cryptography.md); the rule is
-`.claude/rules/post-quantum.md`. What is left waits on roadmap 09 (Ignite's TLS) or on
-upstream tools (the signatures).
+**Status: done.** The exit criteria are met (2026-12-06): every key exchange quartier
+configures offers `X25519MLKEM768` first, proven by tests (the controller's link to the
+Kubernetes API in CI, the Ignite thin client's TLS by `make ignite-tls-check`); no
+customer-data path is plaintext (Ignite's thin client serves TLS 1.3 only since template
+`2.17.0-2`, its other two ports never leave the VM); and every classical signature is in the
+inventory below with what would let it move. The decisions are
+[ADR-0014](../../docs/adr/0014-post-quantum-cryptography.md) and
+[ADR-0016](../../docs/adr/0016-tls-with-a-post-quantum-key-exchange-on-ignites-thin-client-port.md);
+the rule is `.claude/rules/post-quantum.md`. What stays open is the inventory itself, kept as a
+standing practice: signatures wait on upstream tools, and server and client authentication on
+Ignite's port wait on roadmaps 09 and 10.
 
 ## Scope
 
@@ -61,13 +65,46 @@ also adds a post-quantum task to each roadmap that introduces cryptography.
 - **Digests**: SHA-256 (admission policy digest, rendered user-data digest), SHA-512
   (the Ignite distribution check). Both stand against quantum search.
 
+## Verified 2026-12-06
+
+- **Ignite's thin client is post-quantum.** The template (`2.17.0-2`) runs on the Temurin
+  JRE 27.0.1.1, a template artifact pinned by SHA-512 and unpacked to `/opt/ignite/jre`;
+  Debian 13's OpenJDK 21 and 25 have no ML-KEM in JSSE, JDK 27 does (JEP 527). The thin
+  client port (10800) accepts TLS 1.3 only, with `-Djdk.tls.namedGroups` set by the builder
+  to `X25519MLKEM768` first (`crates/quartier-render/src/ignite.rs`). Ignite 2.17.0 on that
+  JRE negotiated `X25519MLKEM768` with an OpenSSL 3.5 client, both with OpenSSL's default
+  groups and with `-groups X25519MLKEM768`, and still accepted a client offering only X25519,
+  the classical fallback ADR-0014 decision 1 allows. The builder refuses a `java` artifact
+  older than JRE 27, so the port cannot come up without ML-KEM.
+- **Proven at runtime.** `make ignite-tls-check` (`dev/ignite/tls-check.sh`, by hand) boots
+  the rendered user-data with cloud-init and systemd and asserts the negotiated group, that a
+  plaintext client and TLS 1.2 are refused, and that `ignite-activate` reaches `ACTIVE`
+  through `control.sh` over TLS.
+- **The certificate.** A first-boot oneshot, `ignite-tls`, makes an EC P-256 key and a
+  self-signed `SHA256withECDSA` certificate with `keytool` into a PKCS12 keystore at
+  `/var/lib/ignite/tls/node.p12` (directory `0700`, owned by `ignite`); the key never leaves
+  the VM and nothing secret is in user-data. JSSE in JDK 27 has no ML-DSA TLS signature
+  scheme, so the signature is classical; it authenticates nothing today (no client is told
+  about the certificate), so nothing depends on it. Server and client authentication stay in
+  threat model R-10, narrowed, until roadmaps 09 and 10.
+- **Discovery (47500) and communication (47100) bind `127.0.0.1`**, so for the single-node
+  template no customer data crosses them off the VM. Roadmap 16 must give them TLS before
+  either leaves the VM.
+- **The Temurin download host** (`github.com`, which redirects to
+  `release-assets.githubusercontent.com`) negotiates `X25519MLKEM768` with the guest's curl.
+- **Settings cannot turn TLS off.** The settings ingest (ADR-0015) refuses `sslEnabled`,
+  `useIgniteSslContextFactory`, `sslContextFactory` and `sslClientAuth` as "set by the
+  template" (`crates/quartier-render/src/ingest.rs`).
+
 ## Inventory: not post-quantum yet
 
 | Where | Today | What would close it |
 | --- | --- | --- |
-| Ignite's thin client (10800), discovery (47500) and communication (47100) ports | **Plaintext**, unauthenticated (threat model R-10) | TLS on all three with a hybrid group first. The JDK the template installs (21, Debian 13) has no ML-KEM in its TLS stack, so either a JDK whose JSSE offers a hybrid group, or TLS terminated by a companion on OpenSSL 3.5. With roadmap 09's mTLS |
+| Ignite's discovery (47500) and communication (47100) ports | Plaintext, but bound to `127.0.0.1`: in the single-node template their traffic never leaves the VM. The thin client port (10800) is no longer here: TLS 1.3 with `X25519MLKEM768` first since `2.17.0-2` (ADR-0016) | Roadmap 16, before either port leaves the VM: TLS on both, on the same JSSE (JDK 27) stack, hybrid group first; with roadmap 09's mTLS |
+| The Temurin JRE download (Adoptium's GitHub releases) | The host negotiates `X25519MLKEM768`; the tarball is pinned by SHA-512 in the template. Adoptium's own signatures on it are classical and quartier does not check them (the template's digest is the check) | Roadmap 08's images, which download nothing at boot; Adoptium signing with ML-DSA, if quartier ever verifies the publisher's signature |
+| The Ignite thin client's self-signed certificate (`ignite-tls`, ADR-0016) | Classical: EC P-256, `SHA256withECDSA`. It authenticates nothing today: no client is given it to verify (R-10) | JSSE gaining ML-DSA TLS signature schemes; roadmap 09 replaces it with a verifiable identity, whose algorithm is recorded here |
 | The Ignite distribution from `archive.apache.org` | The client offers `X25519MLKEM768` first; the host answers only classically. The file is public and pinned by SHA-512, so nothing confidential crosses and its integrity holds under quantum search | The host gaining ML-KEM, or roadmap 08's images, which download nothing at boot |
-| Debian packages at first boot (apt) | Plain `http` from Debian 13's default sources (apt's https offers `X25519MLKEM768` first, and `deb.debian.org` accepts it). Packages are public; integrity is the archive's OpenPGP signature (next line) | Roadmap 08's images; https sources only if a template ever installs from a private repository |
+| Debian packages at first boot (apt) | Plain `http` from Debian 13's default sources (apt's https offers `X25519MLKEM768` first, and `deb.debian.org` accepts it). Packages are public; integrity is the archive's OpenPGP signature (next line). The JVM no longer comes from Debian (the `openjdk` package is not installed since `2.17.0-2`); apt installs only `unzip`, `curl` and `ca-certificates` for the Ignite template | Roadmap 08's images; https sources only if a template ever installs from a private repository |
 | Debian's package signatures (OpenPGP) | Classical | Debian's signing keys gaining a post-quantum algorithm |
 | Release signing: Cosign keyless signatures and GitHub build provenance (Sigstore, Fulcio certificates) | Classical (ECDSA) | Sigstore issuing and verifying ML-DSA or hybrid signatures |
 | Git commit signing (`git commit -S`) | Classical (the maintainer's OpenPGP key) | OpenPGP post-quantum keys in GnuPG and GitHub's verification |
@@ -87,23 +124,31 @@ also adds a post-quantum task to each roadmap that introduces cryptography.
       order: the controller logs the group at startup, `make kind-e2e-post-quantum` reads it
 - [x] Verify the guest's first-boot downloads (curl, apt) offer a hybrid group; fix or
       record (2026-12-05: both do; the hosts are recorded in the inventory)
-- [ ] TLS with a hybrid group on Ignite's three ports (with roadmap 09), closing R-10's
-      plaintext half
+- [x] TLS with a hybrid group on Ignite's three ports, closing R-10's plaintext half
+      (2026-12-06, ADR-0016): the thin client serves TLS 1.3 only, `X25519MLKEM768` first, on
+      the Temurin JRE 27; discovery and communication stay on loopback, where no customer
+      data leaves the VM, until roadmap 16 gives them TLS. Authentication stays with roadmap 09
 - [x] Threat model: a harvest-now, decrypt-later section, and an accepted risk per
       classical signature in the inventory (R-12 to R-14)
-- [ ] Revisit the inventory on every release; move each line as its tool gains
-      post-quantum support
+
+Standing practice, not an open task: revisit the inventory on every release (and on every
+JRE or Ignite bump of the template), and move each line as its tool gains post-quantum
+support.
 
 ## Dependencies
 
-None to start. Shares the Ignite TLS work with roadmap 09 (workload identity, mTLS) and
-ends the download line with roadmap 08 (images). banlieue's links are covered by its own
-ADR-0170.
+None to start. Roadmap 09 (workload identity, mTLS) gives the thin client's TLS a
+verifiable identity, roadmap 16 must add TLS to discovery and communication before they
+leave the VM, and roadmap 08 (images) ends the download lines. banlieue's links are covered
+by its own ADR-0170.
 
 ## Risks and open questions
 
-- **The JVM's TLS stack trails.** Ignite's ports may need a JDK newer than the one
-  Debian ships, or a TLS-terminating companion, before they can offer ML-KEM.
+- **The JVM's TLS stack trailed; resolved by JDK 27** (ADR-0016). Debian 13's OpenJDK has no
+  ML-KEM, so the template carries the Temurin JRE 27 itself, outside Debian's security
+  updates: a JRE bump is a new template version. **Ignite 2.17 is not certified upstream on
+  JDK 27**; it is proven only by the spike, `make ignite-tls-check` and the lab run, which
+  every JRE or Ignite bump repeats.
 - **Peers that refuse ML-KEM** keep the classical fallback in every client; a client that
   offered ML-KEM only would lose them. The fallback stays until they upgrade.
 - Open: does any compliance regime the platform answers to (roadmap 12) set a date for

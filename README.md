@@ -83,7 +83,8 @@ CI fails on diagram drift), and every implemented ADR ends with a full pass over
 Early. Roadmap 00 (A0, foundations) is done. The first vertical slice, one Apache Ignite 2.17
 node from an `AppInstance` to a serving VM, is built across roadmaps 01, 02, 03 and 15 and
 runs end to end on the lab hypervisor: an instance reaches `Serving`, a thin client in the
-cluster writes and reads, and a changed value replaces the VM and serves again.
+cluster writes and reads, and a changed value replaces the VM and serves again. Since template
+`2.17.0-2` the thin client connects over TLS 1.3 with a post-quantum key exchange.
 
 | Piece | State |
 | --- | --- |
@@ -93,7 +94,7 @@ cluster writes and reads, and a changed value replaces the VM and serves again.
 | The renderer: closed primitives, cloud-config and Ignite's Spring XML from typed data, claims, golden snapshots, the injection corpus through every string slot, `cloud-init schema` in CI (`quartier-render`) | done for the Ignite template (roadmap 02), with property tests and fuzz targets in CI |
 | Settings-file ingest: Ignite's Spring XML into parameter values, from `quartier instance from-settings` or a labelled ConfigMap the instance names | done (roadmap 02, ADR-0015); kind proves the ConfigMap route (`make kind-e2e-settings`) |
 | The controller: template lookup, validation, render, user-data Secret, banlieue `VirtualMachine`, TCP probe, connection Secret, `Ready=True` with `Serving` | implemented (roadmap 03); kind proves it up to the `VirtualMachine` object (`make kind-e2e`); proven end to end on the lab hypervisor (ADR-0011) |
-| Post-quantum key exchange: the controller offers `X25519MLKEM768` first, logs the group the API server chose, and kind proves it (`make kind-e2e-post-quantum`); the guest's downloads offer it too; every classical signature inventoried | in progress (roadmap 18, ADR-0014); Ignite's own ports wait on roadmap 09's TLS |
+| Post-quantum key exchange: the controller offers `X25519MLKEM768` first, logs the group the API server chose, and kind proves it (`make kind-e2e-post-quantum`); the guest's downloads offer it too; Ignite's thin client serves TLS 1.3 only, `X25519MLKEM768` first, on the Temurin JRE 27 (`make ignite-tls-check`, by hand); every classical signature inventoried | done (roadmap 18, ADR-0014, [ADR-0016](docs/adr/0016-tls-with-a-post-quantum-key-exchange-on-ignites-thin-client-port.md)); the thin client's certificate is self-signed, so it authenticates neither side until roadmap 09 |
 | Lifecycle (replicas, rolling replacement, weekly rebuild, retained disks), composition, hardening and the RBAC split | planned (roadmaps 04 to 06) |
 | Platform: banlieue contract, image pipeline, SPIRE, OpenBao SSH, telemetry gateway, compliance evidence | planned (roadmaps 07 to 12, mostly in other repositories) |
 | Template catalog: authoring kit, OTEL agent, Ignite clustered, GridGain | planned (roadmaps 13 to 17) |

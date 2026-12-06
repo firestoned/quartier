@@ -1,6 +1,6 @@
 ---
 source: crates/quartier-render/src/ignite.rs
-expression: "w.units[1].to_unit_file().unwrap()"
+expression: "unit(&w, \"ignite-activate\").to_unit_file().unwrap()"
 ---
 [Unit]
 Description=Activate the Apache Ignite node once it answers (quartier)
@@ -13,10 +13,11 @@ StartLimitIntervalSec=0
 Type=oneshot
 User=ignite
 Group=ignite
-ExecStart="/opt/ignite/apache-ignite-2.17.0-bin/bin/control.sh" "--host" "127.0.0.1" "--port" "10800" "--set-state" "ACTIVE" "--yes"
+ExecStart="/opt/ignite/apache-ignite-2.17.0-bin/bin/control.sh" "--host" "127.0.0.1" "--port" "10800" "--keystore-type" "PKCS12" "--keystore" "/var/lib/ignite/tls/node.p12" "--keystore-password" "quartier-self-signed" "--truststore-type" "PKCS12" "--truststore" "/var/lib/ignite/tls/node.p12" "--truststore-password" "quartier-self-signed" "--ssl-protocol" "TLSv1.3" "--set-state" "ACTIVE" "--yes"
 Environment="IGNITE_HOME=/opt/ignite/apache-ignite-2.17.0-bin"
+Environment="JAVA_HOME=/opt/ignite/jre"
 Environment="IGNITE_WORK_DIR=/var/lib/ignite/work"
-Environment="CONTROL_JVM_OPTS=-Xms64m -Xmx256m -Djava.net.preferIPv4Stack=true"
+Environment="CONTROL_JVM_OPTS=-Xms64m -Xmx256m -Djava.net.preferIPv4Stack=true -Djdk.tls.namedGroups=X25519MLKEM768,x25519,secp256r1,secp384r1"
 WorkingDirectory=/var/lib/ignite
 Restart=on-failure
 RestartSec=10

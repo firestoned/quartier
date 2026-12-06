@@ -1,7 +1,7 @@
 {
   "_comment": "Copyright (c) 2026 Erick Bourgeois, quartier. SPDX-License-Identifier: Apache-2.0. Values for examples/apache-ignite/apptemplate.yaml that both the validator (crates/quartier-cli, unit) and the installed admission policy (dev/kind/e2e-admission.sh) must refuse, each naming the same parameter (ADR-0012). `parameter` is what the validator's message names; `admission` is what the API server's denial must contain.",
   "template": "apache-ignite",
-  "version": "2.17.0-1",
+  "version": "2.17.0-2",
   "cases": [
     { "name": "heap-above-maximum", "values": { "heapMiB": 999999 }, "parameter": "heapMiB", "admission": "parameter heapMiB: at most 16384" },
     { "name": "heap-below-minimum", "values": { "heapMiB": 1 }, "parameter": "heapMiB", "admission": "parameter heapMiB: at least 512" },

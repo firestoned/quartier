@@ -29,6 +29,23 @@ expression: xml(&cfg()).unwrap()
         <property name="clientConnectorConfiguration">
             <bean class="org.apache.ignite.configuration.ClientConnectorConfiguration">
                 <property name="port" value="10800"/>
+                <property name="sslEnabled" value="true"/>
+                <property name="useIgniteSslContextFactory" value="false"/>
+                <property name="sslContextFactory">
+                    <bean class="org.apache.ignite.ssl.SslContextFactory">
+                        <property name="keyStoreFilePath" value="/var/lib/ignite/tls/node.p12"/>
+                        <property name="keyStorePassword" value="quartier-self-signed"/>
+                        <property name="keyStoreType" value="PKCS12"/>
+                        <property name="trustStoreFilePath" value="/var/lib/ignite/tls/node.p12"/>
+                        <property name="trustStorePassword" value="quartier-self-signed"/>
+                        <property name="trustStoreType" value="PKCS12"/>
+                        <property name="protocols">
+                            <list>
+                                <value>TLSv1.3</value>
+                            </list>
+                        </property>
+                    </bean>
+                </property>
             </bean>
         </property>
         <property name="communicationSpi">

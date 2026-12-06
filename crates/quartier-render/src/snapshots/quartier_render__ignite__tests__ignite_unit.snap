@@ -1,11 +1,12 @@
 ---
 source: crates/quartier-render/src/ignite.rs
-expression: "w.units[0].to_unit_file().unwrap()"
+expression: "unit(&w, \"ignite\").to_unit_file().unwrap()"
 ---
 [Unit]
 Description=Apache Ignite server node (quartier)
 Wants=network-online.target
-After=network-online.target
+After=network-online.target ignite-tls.service
+Requires=ignite-tls.service
 
 [Service]
 Type=simple
@@ -13,7 +14,8 @@ User=ignite
 Group=ignite
 ExecStart="/opt/ignite/apache-ignite-2.17.0-bin/bin/ignite.sh" "/etc/ignite/ignite.xml"
 Environment="IGNITE_HOME=/opt/ignite/apache-ignite-2.17.0-bin"
-Environment="JVM_OPTS=-Xms1024m -Xmx1024m -Djava.net.preferIPv4Stack=true"
+Environment="JAVA_HOME=/opt/ignite/jre"
+Environment="JVM_OPTS=-Xms1024m -Xmx1024m -Djava.net.preferIPv4Stack=true -Djdk.tls.namedGroups=X25519MLKEM768,x25519,secp256r1,secp384r1"
 WorkingDirectory=/var/lib/ignite
 Restart=on-failure
 RestartSec=10

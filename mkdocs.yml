@@ -167,5 +167,6 @@ nav:
       - "ADR-0013: The parameter vocabulary, and the cost bound on its admission policy": adr/0013-the-parameter-vocabulary-and-its-cost-bound.md
       - "ADR-0014: Post-quantum cryptography": adr/0014-post-quantum-cryptography.md
       - "ADR-0015: Settings-file ingest: an upload becomes parameter values": adr/0015-settings-file-ingest.md
+      - "ADR-0016: TLS with a post-quantum key exchange on Ignite's thin-client port": adr/0016-tls-with-a-post-quantum-key-exchange-on-ignites-thin-client-port.md
   - Security:
       - Threat model: security/threat-model.md

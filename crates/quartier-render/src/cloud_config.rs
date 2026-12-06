@@ -207,8 +207,8 @@ fn commands(w: &Workload, out: &mut Vec<Vec<String>>) -> Result<(), Error> {
             "--quiet",
             a.checksum_path()?.as_str(),
         ]));
-        if let Some(into) = &a.unzip_into {
-            out.push(argv(&["unzip", "-q", "-o", dest, "-d", into.as_str()]));
+        if let Some(unpack) = &a.unpack {
+            out.push(unpack.argv(&a.dest));
         }
     }
     Ok(())

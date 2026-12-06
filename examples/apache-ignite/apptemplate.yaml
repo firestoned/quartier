@@ -5,9 +5,15 @@
 #
 # Platform-authored and trusted (ADR-0003): the parameters below are the only values a
 # customer may set. The renderer's Ignite builder (crates/quartier-render/src/ignite.rs)
-# turns them into Spring XML and a systemd unit; nothing here is a script or a template
-# string. Java and the tools the interim first-boot install needs come from `packages`,
-# and the distribution zip is pinned by SHA-512 (ADR-0009).
+# turns them into Spring XML and systemd units; nothing here is a script or a template
+# string. The tools the interim first-boot install needs come from `packages`; the
+# distribution zip and the Java runtime are artifacts pinned by SHA-512 (ADR-0009).
+#
+# 2.17.0-2: the thin-client port serves TLS 1.3 and offers the hybrid post-quantum group
+# X25519MLKEM768 first (ADR-0016, roadmap 18). Debian 13's OpenJDK has no ML-KEM, so Java
+# is a Temurin JRE 27 tarball instead of the openjdk-21-jre-headless package. The node's
+# certificate is self-signed and generated in the guest at first boot; no key is in
+# user-data.
 #
 # machine.className and machine.imageName are placeholders; a deployment overlay sets the
 # real banlieue VMClass and VMImage names.
@@ -16,7 +22,7 @@ kind: AppTemplate
 metadata:
   name: apache-ignite
 spec:
-  version: 2.17.0-1
+  version: 2.17.0-2
   description: Apache Ignite 2.17, single server node
   license: Apache-2.0
   # The node's state lives on the VM's own disk for now, so a rebuild starts empty; this
@@ -60,7 +66,6 @@ spec:
   workload:
     kind: Ignite
     packages:
-      - openjdk-21-jre-headless
       - unzip
       - curl
       - ca-certificates
@@ -70,6 +75,13 @@ spec:
         # From apache-ignite-2.17.0-bin.zip.sha512 beside the zip, and checked against
         # the downloaded file.
         sha512: cd14c9344cc91e9d328a4c4478d9686edc9e1065a0b558e345389a6241afcdfc29f927644cecaf1243a0db7e02113e4dd81ba2df44b65c75c8ec08cab3d405a1
+      - name: java
+        url: https://github.com/adoptium/temurin27-binaries/releases/download/jdk-27.0.1.1%2B4/OpenJDK27U-jre_x64_linux_hotspot_27.0.1.1_4.tar.gz
+        # Eclipse Temurin JRE 27.0.1.1+4, Linux x64. Adoptium publishes a SHA-256 beside
+        # the tarball (9e15835ca3451a0089aac2c3667c009bc2743b9cb15030a14c6f5ec05f8d5aaf);
+        # the downloaded file matched it, and this SHA-512 was computed from that file.
+        # JDK 27 or later is required: its TLS stack offers X25519MLKEM768 (JEP 527).
+        sha512: 1313a6f61f86d193a9bd8d21b96856150547829e698f5011a6e3f21aed14504418d913bda2828b655aaad490699b16693a17ed6e8355bcd5972d23c4032429bd
   machine:
     className: ignite-small
     imageName: debian-13-cloud

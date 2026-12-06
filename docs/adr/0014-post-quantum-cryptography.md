@@ -84,7 +84,10 @@ Measured on 2026-12-05:
   bumping the pin.
 - Ignite's own ports stay plaintext (threat model R-10) until roadmap 09's mTLS. The JDK
   that Debian 13 ships has no ML-KEM in its TLS stack, so those ports will need a newer
-  JDK or a TLS-terminating companion on OpenSSL 3.5.
+  JDK or a TLS-terminating companion on OpenSSL 3.5. Superseded in part by
+  [ADR-0016](0016-tls-with-a-post-quantum-key-exchange-on-ignites-thin-client-port.md):
+  the thin client port serves TLS 1.3 with `X25519MLKEM768` first on the Temurin JRE 27,
+  and discovery and communication stay on loopback.
 - Classical signatures (Debian's archive, Sigstore, Git commit signing) are accepted
   risks with dates of their own. None of them protects confidentiality, so none of them
   is exposed to recorded traffic.

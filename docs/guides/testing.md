@@ -14,6 +14,7 @@ cluster address, hostname or credential in a tracked file.
 | cloud-init schema | `make cloud-init-schema` | cloud-init itself accepts the rendered example | CI (`e2e.yaml`, `generated` job), any machine with a container runtime |
 | Fuzzing | `make fuzz` | The validator never panics and never accepts what its rules refuse, and the renderer never refuses a validated instance except by rule, never changes the output's shape, and carries every string back exactly, over inputs nobody wrote | every change (the build workflow's `fuzz` job), and on demand |
 | kind | `make kind-e2e` | The CRDs, the controller image, its RBAC and the manifests behave as designed on a real API server, up to the banlieue `VirtualMachine` object; the controller negotiates a post-quantum key exchange with it | CI on every PR, any laptop with a container runtime |
+| Ignite TLS, booted | `make ignite-tls-check` | The rendered Ignite user-data, booted by real cloud-init and systemd, brings up a node whose thin client negotiates `X25519MLKEM768` over TLS 1.3, refuses plaintext and TLS 1.2, and activates over TLS | by hand, on a Linux host with rootless podman; not in CI |
 | Lab hypervisor | by hand | One `AppInstance` becomes a working VM through banlieue, reports `Ready`, and serves a client | before a change to the VM path merges, on a lab cluster with banlieue |
 
 ## Unit, property and golden: `make check`
@@ -31,6 +32,17 @@ cluster address, hostname or credential in a tracked file.
   check that reports the group the API server chose, against loopback servers offering the
   hybrid group, only X25519, and an untrusted certificate
   ([ADR-0014](../adr/0014-post-quantum-cryptography.md)).
+- **Ignite's TLS and Java** ([ADR-0016](../adr/0016-tls-with-a-post-quantum-key-exchange-on-ignites-thin-client-port.md)).
+  `crates/quartier-render/src/ignite.rs` tests that a template without a `java` artifact, or
+  with one that is not a Temurin JRE 27 or later, is refused; that the JRE is digest-checked
+  and unpacked into `/opt/ignite/jre` and no Java package remains; that the node runs on it
+  with `-Djdk.tls.namedGroups` offering `X25519MLKEM768` first; and that the `ignite-tls`
+  oneshot makes the key once, as `ignite`. The golden snapshots pin the connector's TLS in the
+  Spring XML and the three units. `primitives.rs` pins the fixed argv of a zip and a gzip
+  tarball unpack and bounds `--strip-components`; `claims.rs` refuses an unpack target the
+  workload does not declare and a unit condition path outside its allow-list; `unit.rs` tests
+  that `ConditionPathExists=!` is written once, before `[Service]`, and only when set; the
+  settings ingest refuses every TLS property of the connector as set by the template.
 - **CRD freshness.** `quartier-api` fails a test when `deploy/base/crds/` differs from what the types
   generate; run `make crds` and commit the result.
 - **Property tests** (proptest). On `quartier-schema` (`crates/quartier-schema/src/values.rs`):
@@ -52,8 +64,8 @@ cluster address, hostname or credential in a tracked file.
   template-owned property, a foreign bean class, a duplicate, a Spring opener, size, depth,
   encoding) has a unit test asserting its rule; and the injection corpus goes through its string
   slots, refused or inert.
-- **Golden snapshots** (insta) pin the Ignite template's rendered user-data, its two systemd units
-  and its Spring XML (`crates/quartier-render/src/snapshots/`). A change shows as a snapshot diff in
+- **Golden snapshots** (insta) pin the Ignite template's rendered user-data, its three systemd
+  units (`ignite-tls`, `ignite`, `ignite-activate`) and its Spring XML (`crates/quartier-render/src/snapshots/`). A change shows as a snapshot diff in
   review; `cargo insta review` accepts it. `crates/quartier-render/tests/ignite_example.rs` renders
   the shipped `examples/apache-ignite/` files themselves.
 - **The CLI fails closed.** Tests run `lint` and `render` over the example and over broken
@@ -112,6 +124,32 @@ then checked with `cloud-init schema --annotate` in a Debian 13 container (the r
 templates boot), so a renderer change that produces a document cloud-init would reject is caught
 before any VM boots. CI runs it in the `generated` job of `e2e.yaml`.
 
+## Ignite's TLS, booted: `make ignite-tls-check`
+
+The unit and golden tests prove what the renderer writes; they cannot prove that the JVM then
+negotiates what the configuration asks for. `make ignite-tls-check` (`dev/ignite/tls-check.sh`)
+does, without a hypervisor
+([ADR-0016](../adr/0016-tls-with-a-post-quantum-key-exchange-on-ignites-thin-client-port.md)).
+It renders the example template with the example instance using the repository's own CLI,
+byte for byte what the controller would put in the user-data Secret, and boots it with real
+cloud-init and systemd as PID 1 in a rootless podman container (`dev/ignite/Containerfile`,
+Debian 13). First boot downloads and checks the Ignite distribution and the Temurin JRE, makes
+the certificate and starts the node. The script then checks, printing PASS or FAIL for each:
+
+1. `ignite.service` is active, `ignite-activate` succeeded, and `control.sh --state` over
+   TLS 1.3 reports the cluster `ACTIVE`;
+2. the thin client port negotiates `X25519MLKEM768`, both when the client offers only that
+   group and with OpenSSL's default list;
+3. a plaintext client gets no thin-client handshake;
+4. TLS 1.2 is refused.
+
+It exits non-zero on any failure and never prints the user-data, the values or the node's
+logs. It needs podman (docker cannot boot systemd this way) and downloads about 210 MB (a
+Debian base image and its packages, the Ignite distribution and the JRE), so it runs by
+hand, not in CI: on every change to the Ignite builder's TLS, Java or units, and on every
+JRE or Ignite bump of the template.
+`IGNITE_CHECK_KEEP=1` leaves the container running for inspection.
+
 ## kind: `make kind-e2e`
 
 `make kind-up` creates a one-node kind cluster (`dev/kind/cluster.yaml`, the node image pinned by
@@ -149,8 +187,10 @@ from it is committed.
 4. Apply an `AppInstance` whose VM lands on a network the cluster's pods can reach, and follow
    its `Ready` reason through `Provisioning`, `WaitingForAddress` and `ProbeFailing` to
    `Serving`.
-5. From a pod, connect an Ignite thin client to the `host` and `port` the connection Secret
-   gives, put a value into a cache and get it back.
+5. From a pod, connect an Ignite thin client over TLS (`SslMode.REQUIRED`; see
+   [Getting started](getting-started.md#5-connect)) to the `host` and `port` the connection
+   Secret gives, put a value into a cache and get it back, and check with `openssl s_client`
+   that the port negotiates `X25519MLKEM768`.
 6. Delete the instance and check that the VM, both Secrets, the Role and the RoleBinding go
    with it.
 

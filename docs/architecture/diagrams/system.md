@@ -49,6 +49,7 @@ flowchart LR
     system-banlieue["banlieue"]
     system-app-vm["Application VM (in-progress)"]
     service-artifact-hosts["Package mirror and artifact hosts"]
+    service-temurin-host["Temurin JRE host (Adoptium)"]
     service-openbao["OpenBao SSH CA (planned)"]
     service-spire["SPIRE (planned)"]
     service-otel-gateway["OTEL gateway (planned)"]
@@ -69,6 +70,7 @@ flowchart LR
     actor-platform-author --> data-asset-apptemplate
     actor-platform-author --> data-asset-admission-policy
     actor-platform-author --> service-quartier-cli
+    actor-customer -->|TLS| system-app-vm
     actor-customer --> system-app-vm
     service-quartier-controller -->|HTTPS| service-kubernetes-api
     service-quartier-controller --> data-asset-admission-policy
@@ -83,6 +85,7 @@ flowchart LR
     system-banlieue -->|HTTPS| service-kubernetes-api
     system-banlieue --> system-app-vm
     system-app-vm -->|HTTPS| service-artifact-hosts
+    system-app-vm -->|HTTPS| service-temurin-host
     service-quartier-controller -->|TCP| system-app-vm
     service-quartier-controller -->|HTTPS| service-openbao
     system-app-vm -->|mTLS| service-spire

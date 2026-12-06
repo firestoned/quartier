@@ -14,7 +14,18 @@
 //! Parameters the template declares: `clusterName` (String), `heapMiB`, `dataRegionMiB`
 //! and `thinClientPort` (Int), `persistence` (Bool), `walMode` (Enum `LOG_ONLY`, `FSYNC`,
 //! `BACKGROUND`). The template's artifact named `distribution` is the binary zip,
-//! `apache-ignite-<version>-bin.zip`.
+//! `apache-ignite-<version>-bin.zip`; the one named `java` is a Temurin JRE tarball,
+//! `OpenJDK<major>U-jre_x64_linux_hotspot_<version>.tar.gz`, unpacked into [`JAVA_HOME`].
+//!
+//! The thin-client port serves TLS 1.3 only, and the JVM offers `X25519MLKEM768` first
+//! ([ADR-0016](../../../docs/adr/0016-tls-with-a-post-quantum-key-exchange-on-ignites-thin-client-port.md)).
+//! The JDK negotiates ML-KEM from release 27 (JEP 527), so a template whose `java`
+//! artifact is older is refused rather than rendered with a classical-only key exchange.
+//! The certificate is self-signed and generated in the guest at first boot by the
+//! `ignite-tls` oneshot ([`KEYSTORE_PATH`]), so no key is ever in user-data. Clients do
+//! not authenticate the server yet (roadmap 09); what this closes is passive recording of
+//! the thin-client traffic for later decryption. Discovery and communication bind
+//! loopback only and stay plaintext.
 
 use std::io;
 
@@ -25,7 +36,7 @@ use quick_xml::events::{BytesDecl, BytesText, Event};
 use crate::claims::Workload;
 use crate::primitives::{
     AccountName, AppName, Artifact, Directory, File, HttpsUrl, Mode, Package, SafePath, Sha512,
-    UnitName, User,
+    StripComponents, UnitName, Unpack, User,
 };
 use crate::unit::{Restart, ServiceType, Unit};
 use crate::values::{self, Values};
@@ -33,6 +44,33 @@ use crate::{Error, RenderContext, ServicePort};
 
 /// The template artifact the builder installs.
 pub const DISTRIBUTION: &str = "distribution";
+/// The template artifact that supplies the Java runtime: a Temurin JRE tarball.
+pub const JAVA: &str = "java";
+/// The oldest Java feature release whose TLS stack offers `X25519MLKEM768` (JEP 527).
+pub const MIN_JAVA_MAJOR: u32 = 27;
+/// Where the JRE is unpacked; `JAVA_HOME` for the node and the control utility. Under
+/// `/opt/ignite`, the workload's own prefix, so the allow-list and claims cover it.
+pub const JAVA_HOME: &str = "/opt/ignite/jre";
+/// The JVM's TLS key-exchange groups, in preference order: the hybrid post-quantum group
+/// first, the classical ones only as a fallback for a client without ML-KEM. Set
+/// explicitly (`-Djdk.tls.namedGroups`) so the order is the template's, not a JDK default.
+pub const TLS_NAMED_GROUPS: &str = "X25519MLKEM768,x25519,secp256r1,secp384r1";
+/// The only TLS protocol the thin-client port speaks (ML-KEM is negotiated only in 1.3).
+pub const TLS_PROTOCOL: &str = "TLSv1.3";
+/// The directory holding the node's keystore: `ignite:ignite`, mode `0700`.
+pub const TLS_DIRECTORY: &str = "/var/lib/ignite/tls";
+/// The node's PKCS12 keystore (key and self-signed certificate), also its truststore.
+pub const KEYSTORE_PATH: &str = "/var/lib/ignite/tls/node.p12";
+/// The PKCS12 keystore's password. **Not a secret**: it is a fixed string, written in
+/// `ignite.xml` and the activation unit, because Ignite and `control.sh` both need one
+/// and keytool refuses an empty one. What protects the key is [`TLS_DIRECTORY`], mode
+/// `0700` and owned by the `ignite` user, on a VM no customer logs in to as that user.
+pub const KEYSTORE_PASSWORD_NOT_A_SECRET: &str = "quartier-self-signed";
+/// The self-signed certificate's subject.
+pub const CERTIFICATE_SUBJECT: &str = "CN=quartier-ignite";
+/// The self-signed certificate's lifetime, in days. VMs are rebuilt at least weekly
+/// (ADR-0005), and a rebuild generates a new key, so 90 days is ample.
+pub const CERTIFICATE_VALIDITY_DAYS: u32 = 90;
 /// Discovery's port (the static finder covers `47500..47509`).
 pub const DISCOVERY_PORT: u16 = 47500;
 /// Communication's port.
@@ -250,7 +288,10 @@ fn ignite_configuration(w: &mut XmlWriter, c: &IgniteConfig) -> io::Result<()> {
         w,
         "clientConnectorConfiguration",
         "org.apache.ignite.configuration.ClientConnectorConfiguration",
-        |w| property(w, "port", &c.thin_client_port.to_string()),
+        |w| {
+            property(w, "port", &c.thin_client_port.to_string())?;
+            thin_client_tls(w)
+        },
     )?;
     bean_property(
         w,
@@ -293,6 +334,38 @@ fn ignite_configuration(w: &mut XmlWriter, c: &IgniteConfig) -> io::Result<()> {
     )
 }
 
+/// TLS 1.3 on the thin-client port, from the keystore `ignite-tls` generates. Ignite's
+/// own `sslContextFactory` on the connector (not the node-wide one), with the same
+/// PKCS12 file as keystore and truststore. Clients are not asked for a certificate.
+fn thin_client_tls(w: &mut XmlWriter) -> io::Result<()> {
+    property(w, "sslEnabled", "true")?;
+    property(w, "useIgniteSslContextFactory", "false")?;
+    bean_property(
+        w,
+        "sslContextFactory",
+        "org.apache.ignite.ssl.SslContextFactory",
+        |w| {
+            property(w, "keyStoreFilePath", KEYSTORE_PATH)?;
+            property(w, "keyStorePassword", KEYSTORE_PASSWORD_NOT_A_SECRET)?;
+            property(w, "keyStoreType", "PKCS12")?;
+            property(w, "trustStoreFilePath", KEYSTORE_PATH)?;
+            property(w, "trustStorePassword", KEYSTORE_PASSWORD_NOT_A_SECRET)?;
+            property(w, "trustStoreType", "PKCS12")?;
+            w.create_element("property")
+                .with_attribute(("name", "protocols"))
+                .write_inner_content(|w| {
+                    w.create_element("list").write_inner_content(|w| {
+                        w.create_element("value")
+                            .write_text_content(BytesText::new(TLS_PROTOCOL))?;
+                        Ok(())
+                    })?;
+                    Ok(())
+                })?;
+            Ok(())
+        },
+    )
+}
+
 fn bool_str(b: bool) -> &'static str {
     if b { "true" } else { "false" }
 }
@@ -315,6 +388,92 @@ fn distribution_version(url: &HttpsUrl) -> Result<&str, Error> {
         })
 }
 
+/// Checks the `java` artifact is a Temurin JRE tarball of release [`MIN_JAVA_MAJOR`] or
+/// later: `OpenJDK<major>U-jre_x64_linux_hotspot_<version>.tar.gz`.
+fn check_java(url: &HttpsUrl) -> Result<(), Error> {
+    let shape = || {
+        Error::Template(format!(
+            "artifact {JAVA} is not an OpenJDK<major>U-jre_x64_linux_hotspot_<version>.tar.gz"
+        ))
+    };
+    let (major, version) = url
+        .file_name()
+        .strip_prefix("OpenJDK")
+        .and_then(|rest| rest.strip_suffix(".tar.gz"))
+        .and_then(|rest| rest.split_once("U-jre_x64_linux_hotspot_"))
+        .ok_or_else(shape)?;
+    let well_formed = !major.is_empty()
+        && major.len() <= 4
+        && major.bytes().all(|b| b.is_ascii_digit())
+        && version.split(['.', '_']).next() == Some(major)
+        && version
+            .split(['.', '_'])
+            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()));
+    if !well_formed {
+        return Err(shape());
+    }
+    let major: u32 = major.parse().map_err(|_| shape())?;
+    if major < MIN_JAVA_MAJOR {
+        return Err(Error::Template(format!(
+            "artifact {JAVA} is Java {major}: X25519MLKEM768 needs JDK {MIN_JAVA_MAJOR} or \
+             later (ADR-0016)"
+        )));
+    }
+    Ok(())
+}
+
+/// `CONTROL_JVM_OPTS` and the node's `JVM_OPTS` both name the key-exchange groups.
+fn named_groups_option() -> String {
+    format!("-Djdk.tls.namedGroups={TLS_NAMED_GROUPS}")
+}
+
+/// The first-boot oneshot that generates the node's key and self-signed certificate with
+/// the JRE's keytool: EC P-256, signed `SHA256withECDSA`. Skipped once the keystore exists,
+/// so the key is made once per VM and never leaves it.
+fn tls_unit(user: &AccountName, data: &SafePath) -> Result<Unit, Error> {
+    let java_home = SafePath::new(JAVA_HOME)?;
+    Ok(Unit {
+        name: UnitName::new("ignite-tls")?,
+        description: "Generate the Apache Ignite node's TLS key once (quartier)".to_owned(),
+        service_type: ServiceType::Oneshot,
+        requires: vec![],
+        start_limit_interval_sec: Some(0),
+        skip_if_exists: Some(SafePath::new(KEYSTORE_PATH)?),
+        user: user.clone(),
+        group: user.clone(),
+        exec_start: vec![
+            java_home.join("bin")?.join("keytool")?.to_string(),
+            "-genkeypair".to_owned(),
+            "-alias".to_owned(),
+            "node".to_owned(),
+            "-keyalg".to_owned(),
+            "EC".to_owned(),
+            "-groupname".to_owned(),
+            "secp256r1".to_owned(),
+            "-sigalg".to_owned(),
+            "SHA256withECDSA".to_owned(),
+            "-dname".to_owned(),
+            CERTIFICATE_SUBJECT.to_owned(),
+            "-validity".to_owned(),
+            CERTIFICATE_VALIDITY_DAYS.to_string(),
+            "-keystore".to_owned(),
+            KEYSTORE_PATH.to_owned(),
+            "-storetype".to_owned(),
+            "PKCS12".to_owned(),
+            "-storepass".to_owned(),
+            KEYSTORE_PASSWORD_NOT_A_SECRET.to_owned(),
+            "-keypass".to_owned(),
+            KEYSTORE_PASSWORD_NOT_A_SECRET.to_owned(),
+        ],
+        environment: vec![("JAVA_HOME".to_owned(), JAVA_HOME.to_owned())],
+        working_directory: Some(data.clone()),
+        restart: Restart::OnFailure,
+        restart_sec: 10,
+        limit_nofile: None,
+        read_write_paths: vec![data.clone()],
+    })
+}
+
 /// The oneshot that activates a persistent node once it answers.
 ///
 /// With native persistence, a node's first start ignores `clusterStateOnStart` and stays
@@ -322,7 +481,9 @@ fn distribution_version(url: &HttpsUrl) -> Result<&str, Error> {
 /// unit runs `control.sh --set-state ACTIVE --yes` against the node's own thin-client
 /// port on loopback, retrying every 10 seconds until the node answers; on later boots it
 /// is a harmless no-op. 2.17's control utility speaks the thin-client protocol, so the
-/// deprecated REST/GridClient connector (11211) is not needed. Neither `ignite.sh` nor the
+/// deprecated REST/GridClient connector (11211) is not needed; it connects over TLS 1.3
+/// and needs both the keystore and the truststore flags (the same self-signed PKCS12
+/// file), or it refuses to start. Neither `ignite.sh` nor the
 /// node writes under `/opt` once `workDirectory` is set; `control.sh` would (its log goes
 /// to `IGNITE_HOME/work`), so it gets `IGNITE_WORK_DIR`.
 fn activate_unit(node: &Unit, home: &SafePath, thin_client_port: u16) -> Result<Unit, Error> {
@@ -332,6 +493,7 @@ fn activate_unit(node: &Unit, home: &SafePath, thin_client_port: u16) -> Result<
         service_type: ServiceType::Oneshot,
         requires: vec![node.name.clone()],
         start_limit_interval_sec: Some(0),
+        skip_if_exists: None,
         user: node.user.clone(),
         group: node.group.clone(),
         exec_start: vec![
@@ -340,18 +502,36 @@ fn activate_unit(node: &Unit, home: &SafePath, thin_client_port: u16) -> Result<
             "127.0.0.1".to_owned(),
             "--port".to_owned(),
             thin_client_port.to_string(),
+            "--keystore-type".to_owned(),
+            "PKCS12".to_owned(),
+            "--keystore".to_owned(),
+            KEYSTORE_PATH.to_owned(),
+            "--keystore-password".to_owned(),
+            KEYSTORE_PASSWORD_NOT_A_SECRET.to_owned(),
+            "--truststore-type".to_owned(),
+            "PKCS12".to_owned(),
+            "--truststore".to_owned(),
+            KEYSTORE_PATH.to_owned(),
+            "--truststore-password".to_owned(),
+            KEYSTORE_PASSWORD_NOT_A_SECRET.to_owned(),
+            "--ssl-protocol".to_owned(),
+            TLS_PROTOCOL.to_owned(),
             "--set-state".to_owned(),
             "ACTIVE".to_owned(),
             "--yes".to_owned(),
         ],
         environment: vec![
             ("IGNITE_HOME".to_owned(), home.to_string()),
+            ("JAVA_HOME".to_owned(), JAVA_HOME.to_owned()),
             // control.sh logs under its work directory, IGNITE_HOME/work by default,
             // which ProtectSystem=strict keeps read-only: point it at the node's.
             ("IGNITE_WORK_DIR".to_owned(), WORK_DIRECTORY.to_owned()),
             (
                 "CONTROL_JVM_OPTS".to_owned(),
-                "-Xms64m -Xmx256m -Djava.net.preferIPv4Stack=true".to_owned(),
+                format!(
+                    "-Xms64m -Xmx256m -Djava.net.preferIPv4Stack=true {}",
+                    named_groups_option()
+                ),
             ),
         ],
         working_directory: node.working_directory.clone(),
@@ -359,6 +539,74 @@ fn activate_unit(node: &Unit, home: &SafePath, thin_client_port: u16) -> Result<
         restart_sec: 10,
         limit_nofile: None,
         read_write_paths: node.read_write_paths.clone(),
+    })
+}
+
+/// The `java` artifact: a Temurin JRE 27 or later, digest-checked, then unpacked into
+/// [`JAVA_HOME`] with its top directory (`jdk-<version>-jre/`) stripped.
+fn java_artifact(template: &AppTemplateSpec, opt: &SafePath) -> Result<Artifact, Error> {
+    let spec = template
+        .workload
+        .artifacts
+        .iter()
+        .find(|a| a.name == JAVA)
+        .ok_or_else(|| {
+            Error::Template(format!(
+                "no artifact named {JAVA}: X25519MLKEM768 needs JDK {MIN_JAVA_MAJOR} or later \
+                 (ADR-0016)"
+            ))
+        })?;
+    let url = HttpsUrl::new(&spec.url)?;
+    check_java(&url)?;
+    Ok(Artifact {
+        dest: opt.join(url.file_name())?,
+        sha512: Sha512::new(&spec.sha512)?,
+        unpack: Some(Unpack::TarGz {
+            into: SafePath::new(JAVA_HOME)?,
+            strip_components: StripComponents::new(1)?,
+        }),
+        url,
+    })
+}
+
+/// The node itself: `ignite.sh` on the JRE, after `ignite-tls` has made its key.
+fn node_unit(
+    user: &AccountName,
+    home: &SafePath,
+    data: &SafePath,
+    config_path: &SafePath,
+    heap_mib: i64,
+    tls: &UnitName,
+) -> Result<Unit, Error> {
+    Ok(Unit {
+        name: UnitName::new("ignite")?,
+        description: "Apache Ignite server node (quartier)".to_owned(),
+        service_type: ServiceType::Simple,
+        requires: vec![tls.clone()],
+        start_limit_interval_sec: None,
+        skip_if_exists: None,
+        user: user.clone(),
+        group: user.clone(),
+        exec_start: vec![
+            home.join("bin")?.join("ignite.sh")?.to_string(),
+            config_path.to_string(),
+        ],
+        environment: vec![
+            ("IGNITE_HOME".to_owned(), home.to_string()),
+            ("JAVA_HOME".to_owned(), JAVA_HOME.to_owned()),
+            (
+                "JVM_OPTS".to_owned(),
+                format!(
+                    "-Xms{heap_mib}m -Xmx{heap_mib}m -Djava.net.preferIPv4Stack=true {}",
+                    named_groups_option()
+                ),
+            ),
+        ],
+        working_directory: Some(data.clone()),
+        restart: Restart::OnFailure,
+        restart_sec: 10,
+        limit_nofile: Some(65536),
+        read_write_paths: vec![data.clone()],
     })
 }
 
@@ -384,9 +632,11 @@ pub(crate) fn build(
     let artifact = Artifact {
         dest: opt.join(url.file_name())?,
         sha512: Sha512::new(&spec.sha512)?,
-        unzip_into: Some(opt.clone()),
+        unpack: Some(Unpack::Zip { into: opt.clone() }),
         url,
     };
+    let java = java_artifact(template, &opt)?;
+    let java_home = SafePath::new(JAVA_HOME)?;
     let packages = template
         .workload
         .packages
@@ -397,6 +647,7 @@ pub(crate) fn build(
     let ignite = AccountName::new("ignite")?;
     let root = AccountName::root();
     let data = SafePath::new("/var/lib/ignite")?;
+    let tls = SafePath::new(TLS_DIRECTORY)?;
     let config_path = SafePath::new(CONFIG_PATH)?;
     let dir = |path: &SafePath, owner: &AccountName, group: &AccountName, mode| {
         Ok::<_, Error>(Directory {
@@ -407,35 +658,24 @@ pub(crate) fn build(
         })
     };
 
-    let unit = Unit {
-        name: UnitName::new("ignite")?,
-        description: "Apache Ignite server node (quartier)".to_owned(),
-        service_type: ServiceType::Simple,
-        requires: vec![],
-        start_limit_interval_sec: None,
-        user: ignite.clone(),
-        group: ignite.clone(),
-        exec_start: vec![
-            home.join("bin")?.join("ignite.sh")?.to_string(),
-            config_path.to_string(),
-        ],
-        environment: vec![
-            ("IGNITE_HOME".to_owned(), home.to_string()),
-            (
-                "JVM_OPTS".to_owned(),
-                format!("-Xms{heap_mib}m -Xmx{heap_mib}m -Djava.net.preferIPv4Stack=true"),
-            ),
-        ],
-        working_directory: Some(data.clone()),
-        restart: Restart::OnFailure,
-        restart_sec: 10,
-        limit_nofile: Some(65536),
-        read_write_paths: vec![data.clone()],
+    let tls_unit = tls_unit(&ignite, &data)?;
+    let node = node_unit(
+        &ignite,
+        &home,
+        &data,
+        &config_path,
+        heap_mib,
+        &tls_unit.name,
+    )?;
+    let activate = if cfg.persistence {
+        Some(activate_unit(&node, &home, cfg.thin_client_port)?)
+    } else {
+        None
     };
-    let mut units = vec![unit];
-    if cfg.persistence {
-        units.push(activate_unit(&units[0], &home, cfg.thin_client_port)?);
-    }
+    let units: Vec<Unit> = [Some(tls_unit), Some(node), activate]
+        .into_iter()
+        .flatten()
+        .collect();
 
     Ok(Workload {
         app: AppName::new("ignite")?,
@@ -446,8 +686,10 @@ pub(crate) fn build(
         directories: vec![
             dir(&SafePath::new("/etc/ignite")?, &root, &ignite, 0o750)?,
             dir(&opt, &root, &root, 0o755)?,
+            dir(&java_home, &root, &root, 0o755)?,
             dir(&data, &ignite, &ignite, 0o750)?,
             dir(&SafePath::new(WORK_DIRECTORY)?, &ignite, &ignite, 0o750)?,
+            dir(&tls, &ignite, &ignite, 0o700)?,
         ],
         files: vec![File {
             path: config_path,
@@ -456,7 +698,7 @@ pub(crate) fn build(
             mode: Mode::new(0o640)?,
             content: xml(&cfg)?.into_bytes(),
         }],
-        artifacts: vec![artifact],
+        artifacts: vec![artifact, java],
         packages,
         units,
         tcp_ports: vec![cfg.thin_client_port, DISCOVERY_PORT, COMMUNICATION_PORT],
@@ -662,7 +904,15 @@ pub(crate) mod tests {
                 port: 10800
             }]
         );
-        insta::assert_snapshot!("ignite_unit", w.units[0].to_unit_file().unwrap());
+        insta::assert_snapshot!("ignite_unit", unit(&w, "ignite").to_unit_file().unwrap());
+    }
+
+    /// The workload's unit named `name`.
+    fn unit<'w>(w: &'w Workload, name: &str) -> &'w Unit {
+        w.units
+            .iter()
+            .find(|u| u.name.as_str() == name)
+            .unwrap_or_else(|| panic!("no unit {name}"))
     }
 
     #[test]
@@ -670,8 +920,11 @@ pub(crate) mod tests {
         let w = build(&template(), &default_values(), &context()).unwrap();
         w.check().unwrap();
         let names: Vec<&str> = w.units.iter().map(|u| u.name.as_str()).collect();
-        assert_eq!(names, ["ignite", "ignite-activate"]);
-        insta::assert_snapshot!("ignite_activate_unit", w.units[1].to_unit_file().unwrap());
+        assert_eq!(names, ["ignite-tls", "ignite", "ignite-activate"]);
+        insta::assert_snapshot!(
+            "ignite_activate_unit",
+            unit(&w, "ignite-activate").to_unit_file().unwrap()
+        );
     }
 
     #[test]
@@ -683,7 +936,243 @@ pub(crate) mod tests {
         );
         let w = build(&template(), &values, &context()).unwrap();
         let names: Vec<&str> = w.units.iter().map(|u| u.name.as_str()).collect();
-        assert_eq!(names, ["ignite"]);
+        assert_eq!(names, ["ignite-tls", "ignite"]);
+    }
+
+    /// The template's artifact named `name`, for mutation.
+    fn artifact<'t>(t: &'t mut AppTemplateSpec, name: &str) -> &'t mut quartier_api::ArtifactSpec {
+        t.workload
+            .artifacts
+            .iter_mut()
+            .find(|a| a.name == name)
+            .unwrap_or_else(|| panic!("no artifact {name}"))
+    }
+
+    #[test]
+    fn the_java_artifact_is_required() {
+        let mut t = template();
+        t.workload.artifacts.retain(|a| a.name != JAVA);
+        let err = build(&t, &default_values(), &context()).unwrap_err();
+        assert!(matches!(err, Error::Template(_)), "{err}");
+        assert!(err.to_string().contains("X25519MLKEM768"), "{err}");
+    }
+
+    #[test]
+    fn a_java_older_than_27_is_refused() {
+        for old in [
+            "OpenJDK21U-jre_x64_linux_hotspot_21.0.5_11.tar.gz",
+            "OpenJDK25U-jre_x64_linux_hotspot_25.0.1_8.tar.gz",
+            "OpenJDK8U-jre_x64_linux_hotspot_8u432b06.tar.gz",
+        ] {
+            let mut t = template();
+            artifact(&mut t, JAVA).url = format!("https://example.com/jdk/{old}");
+            let err = build(&t, &default_values(), &context()).unwrap_err();
+            assert!(matches!(err, Error::Template(_)), "{old}: {err}");
+            if !old.contains("8u") {
+                let message = err.to_string();
+                assert!(
+                    message.contains("X25519MLKEM768 needs JDK 27 or later (ADR-0016)"),
+                    "{message}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_java_artifact_of_another_shape_is_refused() {
+        for bad in [
+            "jre.tar.gz",
+            "OpenJDK27U-jdk_x64_linux_hotspot_27.0.1.1_4.tar.gz",
+            "OpenJDK27U-jre_aarch64_linux_hotspot_27.0.1.1_4.tar.gz",
+            "OpenJDK27U-jre_x64_linux_hotspot_27.0.1.1_4.zip",
+            "OpenJDK27U-jre_x64_linux_hotspot_28.0.1_4.tar.gz",
+            "OpenJDK27U-jre_x64_linux_hotspot_27..1_4.tar.gz",
+            "OpenJDK27U-jre_x64_linux_hotspot_.tar.gz",
+            "OpenJDKU-jre_x64_linux_hotspot_27.tar.gz",
+            "OpenJDK99999U-jre_x64_linux_hotspot_99999.tar.gz",
+        ] {
+            let mut t = template();
+            artifact(&mut t, JAVA).url = format!("https://example.com/jdk/{bad}");
+            assert!(
+                matches!(
+                    build(&t, &default_values(), &context()),
+                    Err(Error::Template(_))
+                ),
+                "{bad}"
+            );
+        }
+        let mut t = template();
+        artifact(&mut t, JAVA).url =
+            "https://example.com/jdk/OpenJDK28U-jre_x64_linux_hotspot_28.0.1_4.tar.gz".to_owned();
+        build(&t, &default_values(), &context()).expect("a later release is accepted");
+        let mut t = template();
+        artifact(&mut t, JAVA).sha512 = "00".to_owned();
+        assert!(matches!(
+            build(&t, &default_values(), &context()),
+            Err(Error::Primitive { .. })
+        ));
+    }
+
+    #[test]
+    fn the_jre_is_pinned_and_unpacked_into_java_home() {
+        let w = build(&template(), &default_values(), &context()).unwrap();
+        let java = w
+            .artifacts
+            .iter()
+            .find(|a| a.url.file_name().starts_with("OpenJDK"))
+            .expect("the java artifact");
+        assert_eq!(
+            java.dest.as_str(),
+            "/opt/ignite/OpenJDK27U-jre_x64_linux_hotspot_27.0.1.1_4.tar.gz"
+        );
+        assert_eq!(
+            java.unpack,
+            Some(Unpack::TarGz {
+                into: SafePath::new(JAVA_HOME).unwrap(),
+                strip_components: StripComponents::new(1).unwrap(),
+            })
+        );
+        let jre = w
+            .directories
+            .iter()
+            .find(|d| d.path.as_str() == JAVA_HOME)
+            .expect("JAVA_HOME is declared");
+        assert_eq!(
+            (jre.owner.as_str(), jre.group.as_str(), jre.mode.octal()),
+            ("root", "root", "0755".to_owned())
+        );
+    }
+
+    #[test]
+    fn the_node_runs_on_the_jre_and_offers_ml_kem_first() {
+        let w = build(&template(), &default_values(), &context()).unwrap();
+        for name in ["ignite", "ignite-activate"] {
+            let u = unit(&w, name);
+            assert!(
+                u.environment
+                    .contains(&("JAVA_HOME".to_owned(), JAVA_HOME.to_owned())),
+                "{name}"
+            );
+            let opts = &u
+                .environment
+                .iter()
+                .find(|(k, _)| k.ends_with("JVM_OPTS"))
+                .unwrap_or_else(|| panic!("{name} has JVM options"))
+                .1;
+            let groups = opts
+                .split(' ')
+                .find_map(|o| o.strip_prefix("-Djdk.tls.namedGroups="))
+                .unwrap_or_else(|| panic!("{name} names its groups"));
+            assert_eq!(groups.split(',').next(), Some("X25519MLKEM768"), "{name}");
+        }
+        assert_eq!(
+            unit(&w, "ignite").requires,
+            [UnitName::new("ignite-tls").unwrap()]
+        );
+    }
+
+    #[test]
+    fn the_tls_oneshot_makes_the_key_once_as_ignite() {
+        let w = build(&template(), &default_values(), &context()).unwrap();
+        let u = unit(&w, "ignite-tls");
+        assert_eq!(u.service_type, ServiceType::Oneshot);
+        assert_eq!(u.user.as_str(), "ignite");
+        assert_eq!(u.skip_if_exists.as_ref().unwrap().as_str(), KEYSTORE_PATH);
+        assert_eq!(u.exec_start[0], "/opt/ignite/jre/bin/keytool");
+        let argv = u.exec_start.join(" ");
+        for want in [
+            "-genkeypair -alias node -keyalg EC -groupname secp256r1",
+            "-sigalg SHA256withECDSA -dname CN=quartier-ignite -validity 90",
+            "-keystore /var/lib/ignite/tls/node.p12 -storetype PKCS12",
+        ] {
+            assert!(argv.contains(want), "{argv}");
+        }
+        let tls = w
+            .directories
+            .iter()
+            .find(|d| d.path.as_str() == TLS_DIRECTORY)
+            .expect("the TLS directory is declared");
+        assert_eq!(
+            (tls.owner.as_str(), tls.group.as_str(), tls.mode.octal()),
+            ("ignite", "ignite", "0700".to_owned())
+        );
+        insta::assert_snapshot!("ignite_tls_unit", u.to_unit_file().unwrap());
+    }
+
+    #[test]
+    fn the_activation_oneshot_connects_over_tls_1_3() {
+        let w = build(&template(), &default_values(), &context()).unwrap();
+        let argv = unit(&w, "ignite-activate").exec_start.join(" ");
+        for want in [
+            "--keystore-type PKCS12 --keystore /var/lib/ignite/tls/node.p12",
+            "--truststore-type PKCS12 --truststore /var/lib/ignite/tls/node.p12",
+            "--ssl-protocol TLSv1.3 --set-state ACTIVE --yes",
+        ] {
+            assert!(argv.contains(want), "{argv}");
+        }
+    }
+
+    #[test]
+    fn the_thin_client_serves_tls_1_3_from_the_keystore() {
+        let root = parse(&xml(&cfg()).unwrap());
+        let connector = &root.children[0]
+            .children
+            .iter()
+            .find(|p| p.attrs == [("name".to_owned(), "clientConnectorConfiguration".to_owned())])
+            .expect("the client connector")
+            .children[0];
+        let bean = &root.children[0];
+        assert_eq!(
+            prop(bean, &["clientConnectorConfiguration", "sslEnabled"]),
+            "true"
+        );
+        assert_eq!(
+            prop(
+                bean,
+                &["clientConnectorConfiguration", "useIgniteSslContextFactory"]
+            ),
+            "false"
+        );
+        for (name, want) in [
+            ("keyStoreFilePath", KEYSTORE_PATH),
+            ("keyStorePassword", KEYSTORE_PASSWORD_NOT_A_SECRET),
+            ("keyStoreType", "PKCS12"),
+            ("trustStoreFilePath", KEYSTORE_PATH),
+            ("trustStorePassword", KEYSTORE_PASSWORD_NOT_A_SECRET),
+            ("trustStoreType", "PKCS12"),
+        ] {
+            assert_eq!(
+                prop(
+                    bean,
+                    &["clientConnectorConfiguration", "sslContextFactory", name]
+                ),
+                want,
+                "{name}"
+            );
+        }
+        let factory = &connector
+            .children
+            .iter()
+            .find(|p| p.attrs == [("name".to_owned(), "sslContextFactory".to_owned())])
+            .expect("the SSL context factory")
+            .children[0];
+        assert_eq!(
+            factory.attrs,
+            [(
+                "class".to_owned(),
+                "org.apache.ignite.ssl.SslContextFactory".to_owned()
+            )]
+        );
+        let protocols = factory
+            .children
+            .iter()
+            .find(|p| p.attrs == [("name".to_owned(), "protocols".to_owned())])
+            .expect("protocols");
+        let [list] = protocols.children.as_slice() else {
+            panic!("one list");
+        };
+        let values: Vec<&str> = list.children.iter().map(|v| v.text.as_str()).collect();
+        assert_eq!(values, ["TLSv1.3"]);
     }
 
     #[test]
@@ -694,20 +1183,26 @@ pub(crate) mod tests {
             build(&t, &default_values(), &context()),
             Err(Error::Template(_))
         ));
+        for name in [DISTRIBUTION, JAVA] {
+            let mut t = template();
+            let a = artifact(&mut t, name);
+            a.url = a.url.replace("https:", "http:");
+            assert!(
+                matches!(
+                    build(&t, &default_values(), &context()),
+                    Err(Error::Primitive { .. })
+                ),
+                "{name}"
+            );
+        }
         let mut t = template();
-        t.workload.artifacts[0].url = t.workload.artifacts[0].url.replace("https:", "http:");
-        assert!(matches!(
-            build(&t, &default_values(), &context()),
-            Err(Error::Primitive { .. })
-        ));
-        let mut t = template();
-        t.workload.artifacts[0].url = "https://example.com/ignite.zip".to_owned();
+        artifact(&mut t, DISTRIBUTION).url = "https://example.com/ignite.zip".to_owned();
         assert!(matches!(
             build(&t, &default_values(), &context()),
             Err(Error::Template(_))
         ));
         let mut t = template();
-        t.workload.artifacts[0].sha512 = "00".to_owned();
+        artifact(&mut t, DISTRIBUTION).sha512 = "00".to_owned();
         assert!(matches!(
             build(&t, &default_values(), &context()),
             Err(Error::Primitive { .. })

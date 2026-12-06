@@ -128,7 +128,7 @@
       "unique-id": "system-app-vm",
       "node-type": "system",
       "name": "Application VM",
-      "description": "A banlieue VirtualMachine built from one render of one template version: cloud-init runs the user-data as root at first boot, installs the pinned packages and artifacts (ADR-0009), starts the workload. Immutable, replaced at least every 7 days (ADR-0005); no root, sudo, SFTP or break-glass (ADR-0006).",
+      "description": "A banlieue VirtualMachine built from one render of one template version: cloud-init runs the user-data as root at first boot, installs the pinned packages and artifacts (ADR-0009), starts the workload. Immutable, replaced at least every 7 days (ADR-0005); no root, sudo, SFTP or break-glass (ADR-0006). The Ignite template runs on the Temurin JRE 27; its thin-client port (10800) accepts TLS 1.3 only, X25519MLKEM768 first, with a self-signed certificate made in the guest at first boot (the ignite-tls unit; the key never leaves the VM). Discovery (47500) and communication (47100) listen on loopback only (ADR-0016).",
       "metadata": {
         "status": "in-progress"
       }
@@ -137,7 +137,13 @@
       "unique-id": "service-artifact-hosts",
       "node-type": "service",
       "name": "Package mirror and artifact hosts",
-      "description": "The distribution's signed repositories and the https hosts a template's artifacts are pinned to by SHA-512, reached by the VM at first boot until per-template images exist (ADR-0009)."
+      "description": "The distribution's signed repositories and the https hosts a template's artifacts are pinned to by SHA-512, reached by the VM at first boot until per-template images exist (ADR-0009). The Ignite distribution comes from archive.apache.org, which answers only with a classical group (roadmap 18's inventory)."
+    },
+    {
+      "unique-id": "service-temurin-host",
+      "node-type": "service",
+      "name": "Temurin JRE host (Adoptium)",
+      "description": "Where the Ignite template's Java comes from: the Temurin JRE 27 tarball from Adoptium's GitHub releases, a template artifact pinned by SHA-512 (ADR-0009, ADR-0016), unpacked to /opt/ignite/jre. Outside Debian's archive, so Debian's security updates do not cover it; bumping it is a new template version. The host negotiates X25519MLKEM768. Reached by the VM at first boot until roadmap 08's images."
     },
     {
       "unique-id": "service-openbao",
@@ -268,6 +274,21 @@
           ]
         }
       }
+    },
+    {
+      "unique-id": "rel-customer-vm-thin-client",
+      "description": "The customer's application reaches Ignite's thin-client port (10800) at the address in the connection Secret. TLS 1.3 only, X25519MLKEM768 first (jdk.tls.namedGroups set by the builder), classical groups only as a fallback, plaintext refused (ADR-0016). The certificate is self-signed and unknown to the client, so this protects against recording and passive observers, not against an active attacker on the path, and authenticates no client: threat model R-10, narrowed, until roadmaps 09 and 10.",
+      "relationship-type": {
+        "connects": {
+          "source": {
+            "node": "actor-customer"
+          },
+          "destination": {
+            "node": "system-app-vm"
+          }
+        }
+      },
+      "protocol": "TLS"
     },
     {
       "unique-id": "rel-customer-vm-ssh",
@@ -465,6 +486,21 @@
       "protocol": "HTTPS"
     },
     {
+      "unique-id": "rel-vm-temurin-host",
+      "description": "First boot: the Ignite template's Temurin JRE 27 tarball over https, checked against the template's SHA-512 before it is unpacked (ADR-0009, ADR-0016). curl offers X25519MLKEM768 first and the host accepts it (ADR-0014).",
+      "relationship-type": {
+        "connects": {
+          "source": {
+            "node": "system-app-vm"
+          },
+          "destination": {
+            "node": "service-temurin-host"
+          }
+        }
+      },
+      "protocol": "HTTPS"
+    },
+    {
       "unique-id": "rel-controller-vm-probe",
       "description": "A TCP connection to the workload's first service port, at the address banlieue reports, from the controller pod.",
       "relationship-type": {
@@ -613,7 +649,7 @@
         {
           "sequence-number": 11,
           "relationship-unique-id": "rel-vm-artifact-hosts",
-          "description": "First boot installs the pinned packages and artifacts and starts the workload."
+          "description": "First boot installs the pinned packages and artifacts (for Ignite, the Temurin JRE 27 from its own host, rel-vm-temurin-host), makes the thin client's self-signed certificate and starts the workload."
         },
         {
           "sequence-number": 12,
@@ -650,6 +686,7 @@
     "docs/adr/0012-admission-policy-installed-with-its-template.md",
     "docs/adr/0013-the-parameter-vocabulary-and-its-cost-bound.md",
     "docs/adr/0014-post-quantum-cryptography.md",
-    "docs/adr/0015-settings-file-ingest.md"
+    "docs/adr/0015-settings-file-ingest.md",
+    "docs/adr/0016-tls-with-a-post-quantum-key-exchange-on-ignites-thin-client-port.md"
   ]
 }
