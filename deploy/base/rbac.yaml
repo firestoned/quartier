@@ -39,6 +39,13 @@ rules:
   - apiGroups: [""]
     resources: ["secrets"]
     verbs: ["get", "list", "watch", "create", "patch", "delete"]
+  # Read only: the settings file an AppInstance names in spec.settingsFrom, a key of a
+  # ConfigMap in its namespace (ADR-0015). The watch is filtered to quartier.io/settings=true;
+  # the grant is not, so it is cluster-wide like the Secret grant above until roadmap 06.
+  # Never written.
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list", "watch"]
   # Per instance, a Role and RoleBinding `<instance>-userdata-reader` granting banlieue's
   # controller `get` on that instance's one user-data Secret: banlieue's admission policy
   # (banlieue-virtualmachine-userdata-authorization) refuses every VM write otherwise. No

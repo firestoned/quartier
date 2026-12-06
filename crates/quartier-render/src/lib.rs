@@ -21,6 +21,7 @@
 pub mod claims;
 mod cloud_config;
 mod ignite;
+pub mod ingest;
 pub mod primitives;
 pub mod unit;
 mod values;

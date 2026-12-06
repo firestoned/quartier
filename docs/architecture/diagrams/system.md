@@ -43,6 +43,7 @@ flowchart LR
     data-asset-appinstance["AppInstance"]
     data-asset-admission-policy["Admission policy"]
     data-asset-user-data-secret["User-data Secret"]
+    data-asset-settings-configmap["Settings ConfigMap"]
     data-asset-connection-secret["Connection Secret"]
     service-kubernetes-api["Kubernetes API"]
     system-banlieue["banlieue"]
@@ -62,6 +63,8 @@ flowchart LR
         data-asset-appinstance
     end
     actor-customer --> data-asset-appinstance
+    actor-customer --> data-asset-settings-configmap
+    service-quartier-controller --> data-asset-settings-configmap
     service-kubernetes-api --> data-asset-admission-policy
     actor-platform-author --> data-asset-apptemplate
     actor-platform-author --> data-asset-admission-policy

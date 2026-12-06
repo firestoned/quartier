@@ -44,7 +44,7 @@
       "unique-id": "service-quartier-renderer",
       "node-type": "service",
       "name": "Renderer (quartier-render)",
-      "description": "Pure crate, no I/O, forbid(unsafe_code) (roadmap 02): closed primitives (File, Directory, User, Unit, Artifact, Package; ADR-0010) and the Ignite workload builder produce cloud-config serialized by serde-saphyr and Spring XML by quick-xml (SpEL and placeholder openers refused); file contents base64 in write_files, runcmd fixed argv starting set -e, systemd units with a fixed hardening block, never root; claims and conflict checks; no string-template engine (ADR-0004). Golden snapshots and the injection corpus through every string slot.",
+      "description": "Pure crate, no I/O, forbid(unsafe_code) (roadmap 02): closed primitives (File, Directory, User, Unit, Artifact, Package; ADR-0010) and the Ignite workload builder produce cloud-config serialized by serde-saphyr and Spring XML by quick-xml (SpEL and placeholder openers refused); file contents base64 in write_files, runcmd fixed argv starting set -e, systemd units with a fixed hardening block, never root; claims and conflict checks; no string-template engine (ADR-0004). The settings ingest (ingest.rs) parses an uploaded Ignite Spring XML file against a closed grammar, the builder's inverse, into values for the template's parameters and nothing else (ADR-0015). Golden snapshots and the injection corpus through every string slot.",
       "metadata": {
         "status": "in-progress"
       }
@@ -53,7 +53,7 @@
       "unique-id": "service-quartier-cli",
       "node-type": "service",
       "name": "quartier CLI",
-      "description": "crates/quartier-cli: template lint <apptemplate.yaml> and template render <apptemplate.yaml> [--values <appinstance.yaml>] --dry-run for authors, sharing the validator and renderer with the controller and never contacting a cluster; template publish (signed OCI artifacts) is roadmap 13 and exits non-zero until then.",
+      "description": "crates/quartier-cli: template lint <apptemplate.yaml> and template render <apptemplate.yaml> [--values <appinstance.yaml>] --dry-run for authors, and instance from-settings, which turns a settings file into an AppInstance with plain values (ADR-0015), sharing the validator and renderer with the controller and never contacting a cluster; template publish (signed OCI artifacts) is roadmap 13 and exits non-zero until then.",
       "metadata": {
         "status": "implemented"
       }
@@ -90,6 +90,15 @@
       "node-type": "data-asset",
       "name": "User-data Secret",
       "description": "The Secret <instance>-userdata (key userdata) in the instance's namespace: the rendered cloud-config, written by the controller on every reconcile and read by banlieue through the VirtualMachine's secretRef, which banlieue's controller may get through the per-instance reader Role. Root code on first boot; its SHA-256 is on the VM's quartier.io/rendered-digest annotation and the instance's status. A customer who can write Secrets in that namespace could alter it before banlieue reads it (accepted risk in the threat model).",
+      "metadata": {
+        "status": "implemented"
+      }
+    },
+    {
+      "unique-id": "data-asset-settings-configmap",
+      "node-type": "data-asset",
+      "name": "Settings ConfigMap",
+      "description": "A customer's ConfigMap in the instance's namespace, labelled quartier.io/settings=true and named by spec.settingsFrom.configMapKeyRef: one key holding a settings file (Ignite Spring XML, at most 64 KiB). The controller reads it and ingests it into values; its bytes never reach the VM (ADR-0015).",
       "metadata": {
         "status": "implemented"
       }
@@ -203,6 +212,32 @@
           "nodes": [
             "data-asset-appinstance"
           ]
+        }
+      }
+    },
+    {
+      "unique-id": "rel-customer-settings-configmap",
+      "description": "The customer may write a settings ConfigMap in the instance's namespace and name it in the instance, instead of or beside values (ADR-0015).",
+      "relationship-type": {
+        "interacts": {
+          "actor": "actor-customer",
+          "nodes": [
+            "data-asset-settings-configmap"
+          ]
+        }
+      }
+    },
+    {
+      "unique-id": "rel-controller-settings-configmap",
+      "description": "The controller reads the ConfigMap an instance names (get, and a watch filtered to quartier.io/settings=true; never a write), ingests it into values and merges them with spec.values, refusing a parameter set twice (SettingsNotFound, SettingsInvalid; ADR-0015).",
+      "relationship-type": {
+        "connects": {
+          "source": {
+            "node": "service-quartier-controller"
+          },
+          "destination": {
+            "node": "data-asset-settings-configmap"
+          }
         }
       }
     },
@@ -614,6 +649,7 @@
     "docs/adr/0011-the-controllers-vm-path-and-its-rbac.md",
     "docs/adr/0012-admission-policy-installed-with-its-template.md",
     "docs/adr/0013-the-parameter-vocabulary-and-its-cost-bound.md",
-    "docs/adr/0014-post-quantum-cryptography.md"
+    "docs/adr/0014-post-quantum-cryptography.md",
+    "docs/adr/0015-settings-file-ingest.md"
   ]
 }

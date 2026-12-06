@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Build gate: license headers, signed commits, fmt, clippy, tests (unit, property, golden
-# snapshots and the injection corpus), the cargo-fuzz targets (validator and renderer), cargo-audit, cargo-deny, the two static binaries
+# snapshots and the injection corpus), the cargo-fuzz targets (validator, renderer, settings ingest), cargo-audit, cargo-deny, the two static binaries
 # (quartier-controller and the `quartier` CLI) with CycloneDX SBOMs, and the controller image
 # (SBOM'd, Cosign-signed and provenance-attested on push/release). A pull request builds
 # and checks the image in a job that holds contents: read and never logs in to a registry.

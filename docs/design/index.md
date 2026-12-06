@@ -25,7 +25,7 @@ shell around them.
 | --- | --- | --- | --- |
 | `quartier-api` | `AppTemplate` and `AppInstance` types (kube derive, schemars), CRD generation (`make crds`), no logic | yes | 00 |
 | `quartier-schema` | Parameter types, bounds, patterns, locked values; `check_template`, `validate` (which alone builds a `Validated`) and `Schema` (a parameter list compiled once); `admission_policy`, which generates a `ValidatingAdmissionPolicy` and its binding in CEL from a template | yes, `forbid(unsafe_code)` | 01 |
-| `quartier-render` | Closed primitives (file, directory, user, unit, artifact, package; [ADR-0010](../adr/0010-closed-primitives-and-settings-file-refusals.md)), the Ignite workload builder, cloud-config and Spring XML from typed data, claims and conflict checks | yes, `forbid(unsafe_code)` | 02 |
+| `quartier-render` | Closed primitives (file, directory, user, unit, artifact, package; [ADR-0010](../adr/0010-closed-primitives-and-settings-file-refusals.md)), the Ignite workload builder, cloud-config and Spring XML from typed data, claims and conflict checks, the settings ingest ([ADR-0015](../adr/0015-settings-file-ingest.md)) | yes, `forbid(unsafe_code)` | 02 |
 | `quartier-banlieue` | The typed client for banlieue's `VirtualMachine` API on the pinned `banlieue-api`; the only crate that knows banlieue's types ([ADR-0002](../adr/0002-separate-project-one-way-client-of-banlieue.md)). Its `banlieue-crds` binary renders banlieue's CRD for the kind tier | no | 03 |
 | `quartier-controller` | The reconciler on the kube-rs runtime: fetch, validate, render, create, probe, status (`lib.rs`); every decision a pure function (`decide.rs`); the Secrets, Role and RoleBinding it writes (`objects.rs`); later lifecycle and rolling replacement | no | 00, 03, 04 |
 | `quartier-cli` | The `quartier` binary for template authors: `template lint` and `template render --dry-run` over files; `template publish` refuses until roadmap 13 | no | 13 |
@@ -56,7 +56,9 @@ flowchart LR
    that its `spec.version` equals `spec.templateRef.version` exactly. An instance never floats to
    a newer template version; an upgrade is an edit to the instance, and a replacement.
 2. **Validate.** `quartier-schema` checks the template's own parameter list, then the instance's
-   `values` against it: unknown keys refused, types, bounds, patterns, lengths, list sizes,
+   `values` against it, together with any values the settings ingest read from the file the
+   instance names in `spec.settingsFrom` (a key of a ConfigMap labelled
+   `quartier.io/settings: "true"`, [ADR-0015](../adr/0015-settings-file-ingest.md)): unknown keys refused, types, bounds, patterns, lengths, list sizes,
    required parameters present, locked parameters equal to their default. Defaults fill what the
    instance did not set. The result is a `Validated`, which only the validator can build.
 3. **Render.** `quartier-render` builds the cloud-config for the template's workload kind from the
@@ -104,6 +106,8 @@ message names the parameter or the step, never a customer value.
 | `TemplateNotFound` | `False` | No `AppTemplate` has the referenced name |
 | `TemplateVersionMismatch` | `False` | The template exists, but its `spec.version` is not the one the instance pins |
 | `TemplateInvalid` | `False` | The template's own parameter list fails `check_template`: a platform bug, not the customer's |
+| `SettingsNotFound` | `False` | The instance names a settings file in `spec.settingsFrom`, but there is no ConfigMap of that name in its namespace, it has no such key, or it lacks the label `quartier.io/settings: "true"` ([ADR-0015](../adr/0015-settings-file-ingest.md)) |
+| `SettingsInvalid` | `False` | The settings ingest refused the file (the message names the place in it and the rule, never a value), or a parameter is set both in the file and in `spec.values` |
 | `ValuesInvalid` | `False` | The instance's values fail validation; the message names the parameter and the rule |
 | `RenderFailed` | `False` | The renderer refused (a claim conflict, a workload builder error) |
 | `Provisioning` | `False` | The Secret and `VirtualMachine` exist; banlieue is creating or booting the VM |

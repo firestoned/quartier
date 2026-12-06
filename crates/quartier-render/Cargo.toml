@@ -21,13 +21,14 @@ quick-xml.workspace = true
 sha2.workspace = true
 hex.workspace = true
 thiserror.workspace = true
+# The ingest's output: values, as the instance's `values` carry them (ADR-0015).
+serde_json.workspace = true
 
 [dev-dependencies]
 quartier-testkit.workspace = true
 proptest.workspace = true
 regex.workspace = true
 insta.workspace = true
-serde_json.workspace = true
 
 [lints]
 workspace = true

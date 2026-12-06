@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Copyright (c) 2026 Erick Bourgeois, quartier -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!--
+  A customer's Ignite settings, in Ignite's own Spring XML (ADR-0015). Customer data,
+  untrusted: the settings ingest reads only the properties below, each into the
+  apache-ignite template's parameter of the same meaning, and refuses anything else. The
+  file itself never reaches the VM; the template's builder writes its own XML from the
+  values. Turn it into an AppInstance with
+  `quartier instance from-settings examples/apache-ignite/apptemplate.yaml
+  examples/apache-ignite/settings.xml --name orders-cache`, or put it in a ConfigMap
+  (examples/apache-ignite/appinstance-settings.yaml).
+-->
+<beans xmlns="http://www.springframework.org/schema/beans"
+       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xsi:schemaLocation="http://www.springframework.org/schema/beans http://www.springframework.org/schema/beans/spring-beans.xsd">
+    <bean id="ignite.cfg" class="org.apache.ignite.configuration.IgniteConfiguration">
+        <!-- clusterName -->
+        <property name="userAttributes">
+            <map>
+                <entry key="quartier.io/cluster-name" value="orders"/>
+            </map>
+        </property>
+        <property name="dataStorageConfiguration">
+            <bean class="org.apache.ignite.configuration.DataStorageConfiguration">
+                <!-- walMode -->
+                <property name="walMode" value="LOG_ONLY"/>
+                <property name="defaultDataRegionConfiguration">
+                    <bean class="org.apache.ignite.configuration.DataRegionConfiguration">
+                        <!-- persistence -->
+                        <property name="persistenceEnabled" value="true"/>
+                        <!-- dataRegionMiB: 1 GiB, in bytes -->
+                        <property name="maxSize" value="1073741824"/>
+                    </bean>
+                </property>
+            </bean>
+        </property>
+    </bean>
+</beans>

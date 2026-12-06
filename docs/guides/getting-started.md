@@ -95,6 +95,21 @@ kubectl -n default get appinstances
 The columns show the template, its version, the address once there is one, and the `Ready`
 condition's status and reason.
 
+If you already have Ignite's Spring XML, you can bring the settings quartier supports in it
+instead of writing them as `values` ([ADR-0015](../adr/0015-settings-file-ingest.md)). Either
+convert it, so both the API server and the controller check every value:
+
+```bash
+quartier instance from-settings examples/apache-ignite/apptemplate.yaml \
+  examples/apache-ignite/settings.xml --name orders-cache --namespace default > orders-cache.yaml
+kubectl apply -f orders-cache.yaml
+```
+
+or put it in a ConfigMap labelled `quartier.io/settings: "true"` and name it in
+`spec.settingsFrom`, as `examples/apache-ignite/appinstance-settings.yaml` does; the controller
+reads it on every reconcile, and an edit to it replaces the VM. Either way, a file that sets
+anything the template has no parameter for is refused, and the message names where.
+
 ## 4. Read the status
 
 ```bash
@@ -105,7 +120,8 @@ kubectl -n default get events --field-selector involvedObject.name=orders-cache
 Follow the `Ready` reason through `Provisioning`, `WaitingForAddress` and `ProbeFailing` to
 `Serving`. First boot installs the application, so expect minutes rather than seconds. Any
 other reason says what stopped it ([the reasons](../design/index.md#status-and-conditions)):
-`ValuesInvalid` names the parameter and the rule it broke; `TemplateNotFound` and
+`ValuesInvalid` names the parameter and the rule it broke; `SettingsInvalid` names the place in
+a settings file and the rule; `TemplateNotFound` and
 `TemplateVersionMismatch` mean the reference does not match an installed template.
 
 The controller has created, all owned by the instance and all named after it: the Secret

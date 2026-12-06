@@ -1,14 +1,17 @@
 // Copyright (c) 2026 Erick Bourgeois, quartier
 // SPDX-License-Identifier: Apache-2.0
 
-//! The `quartier` command line, for template authors (roadmap 13, C0).
+//! The `quartier` command line, for template authors (roadmap 13, C0) and for customers
+//! turning a settings file into an instance (ADR-0015).
 //!
 //! `template lint` and `template render --dry-run` run the same checks the controller runs
 //! (`quartier-schema`'s template check and validator, then `quartier-render`), against files, so
 //! an author sees a refusal before a cluster does. `template policy` prints the admission
 //! policy that is installed with the template (ADR-0012). `template publish` refuses with a
 //! non-zero exit until it is built: a subcommand that printed nothing and exited zero would
-//! read as "this template is fine".
+//! read as "this template is fine". `instance from-settings` parses a settings file with the
+//! same ingest the controller uses and prints an `AppInstance` whose plain `values` carry
+//! what it sets, so both admission and the controller check every one of them.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -37,6 +40,34 @@ pub enum Command {
     /// Work with an app template.
     #[command(subcommand)]
     Template(TemplateCommand),
+    /// Work with an app instance.
+    #[command(subcommand)]
+    Instance(InstanceCommand),
+}
+
+/// `quartier instance ...`
+#[derive(Subcommand, Debug)]
+pub enum InstanceCommand {
+    /// Read a settings file in the template's own format (Ignite's Spring XML) and print an
+    /// `AppInstance` whose `values` carry what it sets (ADR-0015). Anything the file sets
+    /// that the template has no parameter for is refused, never dropped.
+    FromSettings {
+        /// The `AppTemplate` YAML file.
+        template: PathBuf,
+        /// The settings file.
+        settings: PathBuf,
+        /// The instance's name.
+        #[arg(long)]
+        name: String,
+        /// The instance's namespace. Omitted: none is written, and `kubectl apply` uses
+        /// the current one.
+        #[arg(long)]
+        namespace: Option<String>,
+        /// An `AppInstance` YAML file whose `spec.values` to add. A parameter set both
+        /// there and in the settings file is refused.
+        #[arg(long)]
+        values: Option<PathBuf>,
+    },
 }
 
 /// `quartier template ...`
@@ -146,7 +177,72 @@ pub fn run_to(cli: &Cli, out: &mut impl Write) -> anyhow::Result<()> {
         Command::Template(TemplateCommand::Publish { .. }) => {
             bail!("template publishing is not implemented yet (roadmap 13)")
         }
+        Command::Instance(InstanceCommand::FromSettings {
+            template,
+            settings,
+            name,
+            namespace,
+            values,
+        }) => {
+            let yaml = from_settings(
+                template,
+                settings,
+                name,
+                namespace.as_deref(),
+                values.as_deref(),
+            )?;
+            out.write_all(yaml.as_bytes())?;
+            Ok(())
+        }
     }
+}
+
+/// The `AppInstance`, as YAML, that `instance from-settings` prints.
+fn from_settings(
+    template_path: &Path,
+    settings_path: &Path,
+    name: &str,
+    namespace: Option<&str>,
+    values_path: Option<&Path>,
+) -> anyhow::Result<String> {
+    let template = read_template(template_path)?;
+    let template_name = template.metadata.name.as_deref().with_context(|| {
+        format!(
+            "{}: the AppTemplate has no metadata.name",
+            template_path.display()
+        )
+    })?;
+    quartier_schema::check_template(&template.spec.parameters)
+        .with_context(|| format!("{}: the template is invalid", template_path.display()))?;
+    let bytes = std::fs::read(settings_path)
+        .with_context(|| format!("reading {}", settings_path.display()))?;
+    let settings = quartier_render::ingest::ingest(template.spec.workload.kind, &bytes)
+        .with_context(|| format!("{}: the settings file is refused", settings_path.display()))?;
+    let given = match values_path {
+        Some(p) => read_instance(p)?.spec.values,
+        None => BTreeMap::new(),
+    };
+    let merged = quartier_render::ingest::merge(&given, settings)?;
+    quartier_schema::validate(&template.spec.parameters, &merged)
+        .context("the values are invalid")?;
+    let mut metadata = serde_json::json!({ "name": name });
+    if let Some(ns) = namespace {
+        metadata["namespace"] = ns.into();
+    }
+    let instance = serde_json::json!({
+        "apiVersion": "quartier.io/v1alpha1",
+        "kind": "AppInstance",
+        "metadata": metadata,
+        "spec": {
+            "templateRef": { "name": template_name, "version": template.spec.version },
+            "values": merged,
+        },
+    });
+    // The header is fixed text: a file name could carry a newline into the YAML.
+    Ok(format!(
+        "# Generated by `quartier instance from-settings` (ADR-0015).\n{}",
+        serde_saphyr::to_string(&instance).context("serializing the AppInstance")?
+    ))
 }
 
 /// The admission policy and binding for the template `name` as a two-document YAML
@@ -355,6 +451,114 @@ mod tests {
             path_str(&example_values()),
         ]);
         assert!(result.is_err(), "an AppInstance is not a template");
+    }
+
+    /// The example settings file.
+    fn example_settings() -> PathBuf {
+        root().join("examples/apache-ignite/settings.xml")
+    }
+
+    fn from_settings(extra: &[&str]) -> (anyhow::Result<()>, String) {
+        let template = example();
+        let settings = example_settings();
+        let mut args = vec![
+            "quartier",
+            "instance",
+            "from-settings",
+            path_str(&template),
+            path_str(&settings),
+        ];
+        args.extend_from_slice(extra);
+        run_args(&args)
+    }
+
+    /// The example settings file becomes an `AppInstance` of the example template whose
+    /// values are what the file sets, and which the validator accepts.
+    #[test]
+    fn from_settings_prints_an_instance_with_the_files_values() {
+        let (result, out) = from_settings(&["--name", "orders-cache", "--namespace", "tenant-a"]);
+        result.expect("the example settings ingest");
+        let f = file(&out);
+        let instance = read_instance(f.path()).expect("the output is an AppInstance");
+        assert_eq!(instance.metadata.name.as_deref(), Some("orders-cache"));
+        assert_eq!(instance.metadata.namespace.as_deref(), Some("tenant-a"));
+        assert_eq!(instance.spec.template_ref.name, "apache-ignite");
+        assert_eq!(instance.spec.template_ref.version, "2.17.0-1");
+        assert_eq!(
+            serde_json::to_value(&instance.spec.values).unwrap(),
+            serde_json::json!({
+                "clusterName": "orders",
+                "walMode": "LOG_ONLY",
+                "persistence": true,
+                "dataRegionMiB": 1024,
+            })
+        );
+        assert!(instance.spec.settings_from.is_none());
+        let template = read_template(&example()).unwrap();
+        quartier_schema::validate(&template.spec.parameters, &instance.spec.values)
+            .expect("the values validate");
+    }
+
+    /// `--values` adds the instance's own values; one set in both places is refused.
+    #[test]
+    fn from_settings_merges_values_and_refuses_a_conflict() {
+        let extra = file(
+            "apiVersion: quartier.io/v1alpha1\nkind: AppInstance\nmetadata:\n  name: x\nspec:\n  templateRef:\n    name: apache-ignite\n    version: 2.17.0-1\n  values:\n    heapMiB: 2048\n",
+        );
+        let (result, out) = from_settings(&["--name", "a", "--values", path_str(extra.path())]);
+        result.expect("merges");
+        assert!(out.contains("heapMiB: 2048"), "{out}");
+        let clash = file(
+            "apiVersion: quartier.io/v1alpha1\nkind: AppInstance\nmetadata:\n  name: x\nspec:\n  templateRef:\n    name: apache-ignite\n    version: 2.17.0-1\n  values:\n    walMode: FSYNC\n",
+        );
+        let (result, out) = from_settings(&["--name", "a", "--values", path_str(clash.path())]);
+        let err = format!("{:#}", result.expect_err("a conflict"));
+        assert!(err.contains("walMode"), "{err}");
+        assert_eq!(out, "");
+    }
+
+    /// A refused file prints nothing and the error names the place and rule, never the value.
+    #[test]
+    fn from_settings_refuses_what_the_ingest_refuses() {
+        let template = example();
+        let bad = file(
+            r#"<beans><bean class="org.apache.ignite.configuration.IgniteConfiguration"><property name="userAttributes"><map><entry key="quartier.io/cluster-name" value="${secret.value}"/></map></property></bean></beans>"#,
+        );
+        let (result, out) = run_args(&[
+            "quartier",
+            "instance",
+            "from-settings",
+            path_str(&template),
+            path_str(bad.path()),
+            "--name",
+            "a",
+        ]);
+        let err = format!("{:#}", result.expect_err("refused"));
+        assert!(err.contains("userAttributes"), "{err}");
+        assert!(!err.contains("secret.value"), "{err}");
+        assert_eq!(out, "");
+    }
+
+    /// Values the file sets that the template refuses (a locked port) fail here, before
+    /// anything is applied.
+    #[test]
+    fn from_settings_validates_the_result() {
+        let template = example();
+        let locked = file(
+            r#"<beans><bean class="org.apache.ignite.configuration.IgniteConfiguration"><property name="clientConnectorConfiguration"><bean class="org.apache.ignite.configuration.ClientConnectorConfiguration"><property name="port" value="10900"/></bean></property></bean></beans>"#,
+        );
+        let (result, out) = run_args(&[
+            "quartier",
+            "instance",
+            "from-settings",
+            path_str(&template),
+            path_str(locked.path()),
+            "--name",
+            "a",
+        ]);
+        let err = format!("{:#}", result.expect_err("locked"));
+        assert!(err.contains("thinClientPort"), "{err}");
+        assert_eq!(out, "");
     }
 
     #[test]

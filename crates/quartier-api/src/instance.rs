@@ -5,7 +5,9 @@
 //!
 //! An instance is untrusted customer data (ADR-0003): it names a template and sets values
 //! for that template's parameters, checked against them and nothing else. It never
-//! carries cloud-config, scripts or raw files.
+//! carries cloud-config, scripts or raw files. It may name a `ConfigMap` holding a settings
+//! file in the workload's own format, which the controller parses into more values for
+//! the same parameters (ADR-0015); the file never reaches the VM.
 
 use std::collections::BTreeMap;
 
@@ -41,6 +43,36 @@ pub struct AppInstanceSpec {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[schemars(schema_with = "any_object")]
     pub values: BTreeMap<String, serde_json::Value>,
+    /// A settings file to read more values from (ADR-0015): Ignite's Spring XML for an
+    /// Ignite template. The controller parses it into values for the template's
+    /// parameters, refusing anything it cannot map, and a parameter set both here and in
+    /// `values`. Admission does not see inside it; the controller checks every value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings_from: Option<SettingsSource>,
+}
+
+/// Where a settings file comes from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsSource {
+    /// A key of a `ConfigMap` in the instance's namespace. The `ConfigMap` must carry the
+    /// label `quartier.io/settings: "true"`, which is what the controller watches.
+    pub config_map_key_ref: ConfigMapKeyRef,
+}
+
+/// One key of a `ConfigMap` in the instance's namespace.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfigMapKeyRef {
+    /// The `ConfigMap`'s name: a DNS subdomain, as every object name is.
+    #[schemars(
+        length(min = 1, max = 253),
+        regex(pattern = r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$")
+    )]
+    pub name: String,
+    /// The key holding the file, as `ConfigMap` keys are spelled.
+    #[schemars(length(min = 1, max = 253), regex(pattern = r"^[-._a-zA-Z0-9]+$"))]
+    pub key: String,
 }
 
 /// A reference to one version of an [`AppTemplate`](crate::AppTemplate).

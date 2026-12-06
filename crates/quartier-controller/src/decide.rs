@@ -31,6 +31,12 @@ pub const REASON_ADMISSION_POLICY_MISSING: &str = "AdmissionPolicyMissing";
 /// `Ready=False`: the installed admission policy or binding was not generated from this
 /// template as it is now (its `quartier.io/policy-digest` differs, ADR-0012).
 pub const REASON_ADMISSION_POLICY_STALE: &str = "AdmissionPolicyStale";
+/// `Ready=False`: the settings file the instance names cannot be read: no `ConfigMap`, no
+/// such key, or the `ConfigMap` lacks [`SETTINGS_LABEL`] (ADR-0015).
+pub const REASON_SETTINGS_NOT_FOUND: &str = "SettingsNotFound";
+/// `Ready=False`: the settings ingest refused the file, or a parameter is set both in it
+/// and in `spec.values` (ADR-0015).
+pub const REASON_SETTINGS_INVALID: &str = "SettingsInvalid";
 /// `Ready=False`: the instance's values fail the template's parameters.
 pub const REASON_VALUES_INVALID: &str = "ValuesInvalid";
 /// `Ready=False`: the renderer refused the validated values.
@@ -44,6 +50,10 @@ pub const REASON_WAITING_FOR_ADDRESS: &str = "WaitingForAddress";
 pub const REASON_PROBE_FAILING: &str = "ProbeFailing";
 /// `Ready=True`: the workload accepts connections.
 pub const REASON_SERVING: &str = "Serving";
+
+/// The label a settings `ConfigMap` must carry, set to `"true"`: the controller watches only
+/// `ConfigMaps` that have it, so an edit to one re-renders its instances (ADR-0015).
+pub const SETTINGS_LABEL: &str = "quartier.io/settings";
 
 /// The key in the user-data Secret.
 pub const USER_DATA_KEY: &str = "userdata";
@@ -103,12 +113,29 @@ pub fn template_of_policy(name: &str) -> Option<&str> {
     name.strip_prefix(&quartier_schema::policy_name(""))
 }
 
+/// What the cluster holds of the settings file an instance names in
+/// `spec.settingsFrom` (ADR-0015), as the controller fetched it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SettingsFile {
+    /// Nothing was fetched: the instance names no settings file.
+    NotNamed,
+    /// No `ConfigMap` of that name in the instance's namespace.
+    NoConfigMap,
+    /// The `ConfigMap` lacks [`SETTINGS_LABEL`]`: "true"`.
+    Unlabelled,
+    /// The `ConfigMap` has no such key.
+    NoKey,
+    /// The file's bytes.
+    Found(Vec<u8>),
+}
+
 /// Checks an instance against its template (already fetched: `None` when there is none)
-/// and the template's installed admission policy, and renders it. The `Err` is the
-/// refusal the instance's status reports.
+/// and the template's installed admission policy, reads its settings file into values,
+/// and renders it. The `Err` is the refusal the instance's status reports.
 ///
 /// The admission policy is checked before the values: an instance is never built while
-/// the API server would have admitted it unchecked (ADR-0012).
+/// the API server would have admitted it unchecked (ADR-0012). A settings file is read
+/// next; its values join `spec.values`, and the whole set is validated once.
 ///
 /// Every refusal message names the rule and, for values, the parameter; none carries a
 /// value from the instance. The validator's and renderer's own messages are built to the
@@ -117,6 +144,7 @@ pub fn prepare(
     obj: &AppInstance,
     template: Option<&AppTemplate>,
     installed: &InstalledPolicy,
+    settings: &SettingsFile,
 ) -> Result<Prepared, Outcome> {
     // No template can carry a name that is not one (the CRD refuses it too).
     if !quartier_schema::template_name_ok(&obj.spec.template_ref.name) {
@@ -152,7 +180,33 @@ pub fn prepare(
             });
         }
     }
-    let values = quartier_schema::validate(&spec.parameters, &obj.spec.values).map_err(|e| {
+    let given = match (&obj.spec.settings_from, settings) {
+        (None, _) => obj.spec.values.clone(),
+        (Some(_), SettingsFile::Found(bytes)) => {
+            let invalid = |e: quartier_render::ingest::Refusal| Outcome::SettingsInvalid {
+                detail: e.to_string(),
+            };
+            let from_file =
+                quartier_render::ingest::ingest(spec.workload.kind, bytes).map_err(invalid)?;
+            quartier_render::ingest::merge(&obj.spec.values, from_file).map_err(invalid)?
+        }
+        (Some(_), SettingsFile::NotNamed | SettingsFile::NoConfigMap) => {
+            return Err(Outcome::SettingsNotFound {
+                why: "there is no ConfigMap of that name in the instance's namespace",
+            });
+        }
+        (Some(_), SettingsFile::Unlabelled) => {
+            return Err(Outcome::SettingsNotFound {
+                why: "the ConfigMap does not carry the label quartier.io/settings: \"true\"",
+            });
+        }
+        (Some(_), SettingsFile::NoKey) => {
+            return Err(Outcome::SettingsNotFound {
+                why: "the ConfigMap has no such key",
+            });
+        }
+    };
+    let values = quartier_schema::validate(&spec.parameters, &given).map_err(|e| {
         Outcome::ValuesInvalid {
             detail: e.to_string(),
         }
@@ -301,6 +355,16 @@ pub enum Outcome {
         /// The policy's and binding's name.
         policy: String,
     },
+    /// See [`REASON_SETTINGS_NOT_FOUND`].
+    SettingsNotFound {
+        /// Which part is missing (fixed text; the `ConfigMap` is referred to by field).
+        why: &'static str,
+    },
+    /// See [`REASON_SETTINGS_INVALID`].
+    SettingsInvalid {
+        /// The ingest's message: a place and a rule, never a value.
+        detail: String,
+    },
     /// See [`REASON_VALUES_INVALID`].
     ValuesInvalid {
         /// The validator's message: parameter names and rules, never values.
@@ -367,6 +431,8 @@ impl Outcome {
             Self::TemplateInvalid { .. } => REASON_TEMPLATE_INVALID,
             Self::AdmissionPolicyMissing { .. } => REASON_ADMISSION_POLICY_MISSING,
             Self::AdmissionPolicyStale { .. } => REASON_ADMISSION_POLICY_STALE,
+            Self::SettingsNotFound { .. } => REASON_SETTINGS_NOT_FOUND,
+            Self::SettingsInvalid { .. } => REASON_SETTINGS_INVALID,
             Self::ValuesInvalid { .. } => REASON_VALUES_INVALID,
             Self::RenderFailed { .. } => REASON_RENDER_FAILED,
             Self::Replacing { .. } | Self::Provisioning { .. } => REASON_PROVISIONING,
@@ -390,6 +456,8 @@ impl Outcome {
                 | Self::TemplateInvalid { .. }
                 | Self::AdmissionPolicyMissing { .. }
                 | Self::AdmissionPolicyStale { .. }
+                | Self::SettingsNotFound { .. }
+                | Self::SettingsInvalid { .. }
                 | Self::ValuesInvalid { .. }
                 | Self::RenderFailed { .. }
         )
@@ -413,6 +481,10 @@ impl Outcome {
             Self::AdmissionPolicyStale { policy } => format!(
                 "the ValidatingAdmissionPolicy or ValidatingAdmissionPolicyBinding {policy} was not generated from this template version: regenerate it with `quartier template policy` and apply it"
             ),
+            Self::SettingsNotFound { why } => {
+                format!("the settings file in spec.settingsFrom cannot be read: {why}")
+            }
+            Self::SettingsInvalid { detail } => format!("the settings file is refused: {detail}"),
             Self::RenderFailed { detail } => format!("rendering refused: {detail}"),
             Self::Replacing { vm, .. } => format!(
                 "replacing VirtualMachine {vm}: the rendered user-data, class or image changed"
@@ -533,6 +605,26 @@ pub fn instances_using(
         .collect()
 }
 
+/// The instances, among `instances`, in `namespace` that name the `ConfigMap` `configmap`
+/// as their settings file: what a change to that `ConfigMap` requeues.
+pub fn instances_reading_settings(
+    instances: &[std::sync::Arc<AppInstance>],
+    namespace: &str,
+    configmap: &str,
+) -> Vec<ObjectRef<AppInstance>> {
+    instances
+        .iter()
+        .filter(|i| i.namespace().as_deref() == Some(namespace))
+        .filter(|i| {
+            i.spec
+                .settings_from
+                .as_ref()
+                .is_some_and(|s| s.config_map_key_ref.name == configmap)
+        })
+        .map(|i| ObjectRef::from_obj(i.as_ref()))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -557,6 +649,7 @@ mod tests {
                     version: "1.0.0".into(),
                 },
                 values: serde_json::from_value(values).unwrap(),
+                settings_from: None,
             },
         );
         obj.metadata.namespace = Some("team-a".into());
@@ -654,7 +747,13 @@ mod tests {
     #[test]
     fn a_missing_template_is_refused() {
         let obj = instance(serde_json::json!({}));
-        let out = prepare(&obj, None, &InstalledPolicy::default()).unwrap_err();
+        let out = prepare(
+            &obj,
+            None,
+            &InstalledPolicy::default(),
+            &SettingsFile::NotNamed,
+        )
+        .unwrap_err();
         assert_eq!(out, Outcome::TemplateNotFound);
         assert_eq!(out.reason(), "TemplateNotFound");
         assert!(
@@ -671,6 +770,7 @@ mod tests {
             &obj,
             Some(&template(vec![heap()])),
             &InstalledPolicy::default(),
+            &SettingsFile::NotNamed,
         )
         .unwrap_err();
         assert_eq!(out.reason(), "TemplateVersionMismatch");
@@ -691,6 +791,7 @@ mod tests {
             &obj,
             Some(&template(vec![bad])),
             &InstalledPolicy::default(),
+            &SettingsFile::NotNamed,
         )
         .unwrap_err();
         assert_eq!(out.reason(), "TemplateInvalid");
@@ -701,7 +802,7 @@ mod tests {
     fn values_out_of_bounds_are_refused_without_their_value() {
         let t = template(vec![heap()]);
         let obj = instance(serde_json::json!({ "heapMiB": 987_654_321 }));
-        let out = prepare(&obj, Some(&t), &current(&t)).unwrap_err();
+        let out = prepare(&obj, Some(&t), &current(&t), &SettingsFile::NotNamed).unwrap_err();
         assert_eq!(out.reason(), "ValuesInvalid");
         assert!(out.message().contains("heapMiB"), "{}", out.message());
         assert!(!out.message().contains("987654321"), "{}", out.message());
@@ -713,7 +814,7 @@ mod tests {
             let mut obj = instance(serde_json::json!({}));
             obj.spec.template_ref.name = bad.into();
             let t = template(vec![heap()]);
-            let out = prepare(&obj, Some(&t), &current(&t)).unwrap_err();
+            let out = prepare(&obj, Some(&t), &current(&t), &SettingsFile::NotNamed).unwrap_err();
             assert_eq!(out, Outcome::TemplateNotFound, "{bad}");
         }
     }
@@ -734,7 +835,7 @@ mod tests {
                 binding: good.clone(),
             },
         ] {
-            let out = prepare(&obj, Some(&t), &installed).unwrap_err();
+            let out = prepare(&obj, Some(&t), &installed, &SettingsFile::NotNamed).unwrap_err();
             assert_eq!(out.reason(), "AdmissionPolicyMissing", "{installed:?}");
             assert!(out.refused());
             assert!(
@@ -760,7 +861,7 @@ mod tests {
                 binding: Some(String::new()),
             },
         ] {
-            let out = prepare(&obj, Some(&t), &installed).unwrap_err();
+            let out = prepare(&obj, Some(&t), &installed, &SettingsFile::NotNamed).unwrap_err();
             assert_eq!(out.reason(), "AdmissionPolicyStale", "{installed:?}");
             assert!(out.refused());
         }
@@ -769,7 +870,8 @@ mod tests {
         upgraded.spec.version = "1.0.1".into();
         let mut obj = instance(serde_json::json!({}));
         obj.spec.template_ref.version = "1.0.1".into();
-        let out = prepare(&obj, Some(&upgraded), &current(&t)).unwrap_err();
+        let out =
+            prepare(&obj, Some(&upgraded), &current(&t), &SettingsFile::NotNamed).unwrap_err();
         assert_eq!(out.reason(), "AdmissionPolicyStale");
     }
 
@@ -785,12 +887,165 @@ mod tests {
     fn with_its_policy_current_the_example_renders() {
         let t: AppTemplate = example("apptemplate.yaml");
         let obj: AppInstance = example("appinstance.yaml");
-        let prepared = prepare(&obj, Some(&t), &current(&t)).unwrap();
+        let prepared = prepare(&obj, Some(&t), &current(&t), &SettingsFile::NotNamed).unwrap();
         assert_eq!(prepared.digest, digest(&prepared.rendered.user_data));
         assert_eq!(prepared.machine, t.spec.machine);
         // The same instance, the same template, no policy: refused, nothing rendered.
-        let out = prepare(&obj, Some(&t), &InstalledPolicy::default()).unwrap_err();
+        let out = prepare(
+            &obj,
+            Some(&t),
+            &InstalledPolicy::default(),
+            &SettingsFile::NotNamed,
+        )
+        .unwrap_err();
         assert_eq!(out.reason(), "AdmissionPolicyMissing");
+    }
+
+    /// The example instance, its values moved into the example settings file but for
+    /// `heapMiB`, which the file cannot carry, as a `ConfigMap` reference.
+    fn settings_instance() -> AppInstance {
+        let mut obj: AppInstance = example("appinstance.yaml");
+        obj.spec.values = serde_json::from_value(serde_json::json!({"heapMiB": 2048})).unwrap();
+        obj.spec.settings_from = Some(quartier_api::SettingsSource {
+            config_map_key_ref: quartier_api::ConfigMapKeyRef {
+                name: "orders-settings".into(),
+                key: "ignite.xml".into(),
+            },
+        });
+        obj
+    }
+
+    fn example_settings() -> Vec<u8> {
+        std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../examples/apache-ignite/settings.xml"),
+        )
+        .unwrap()
+    }
+
+    /// The same values from a settings file render exactly what they render from `values`.
+    #[test]
+    fn values_from_a_settings_file_render_as_values_do() {
+        let t: AppTemplate = example("apptemplate.yaml");
+        let plain: AppInstance = example("appinstance.yaml");
+        let from_values = prepare(&plain, Some(&t), &current(&t), &SettingsFile::NotNamed).unwrap();
+        let from_file = prepare(
+            &settings_instance(),
+            Some(&t),
+            &current(&t),
+            &SettingsFile::Found(example_settings()),
+        )
+        .unwrap();
+        assert_eq!(from_file.digest, from_values.digest);
+    }
+
+    #[test]
+    fn a_settings_file_that_cannot_be_read_is_not_found() {
+        let t: AppTemplate = example("apptemplate.yaml");
+        for (file, words) in [
+            (SettingsFile::NoConfigMap, "no ConfigMap"),
+            (SettingsFile::Unlabelled, "quartier.io/settings"),
+            (SettingsFile::NoKey, "no such key"),
+            // Named in the spec but not fetched: never treated as "no file".
+            (SettingsFile::NotNamed, "no ConfigMap"),
+        ] {
+            let out = prepare(&settings_instance(), Some(&t), &current(&t), &file).unwrap_err();
+            assert_eq!(out.reason(), "SettingsNotFound", "{file:?}");
+            assert!(out.refused());
+            assert!(out.message().contains(words), "{}", out.message());
+            assert!(
+                !out.message().contains("orders-settings"),
+                "{}",
+                out.message()
+            );
+        }
+    }
+
+    #[test]
+    fn a_refused_settings_file_is_invalid_and_never_echoed() {
+        let t: AppTemplate = example("apptemplate.yaml");
+        let hostile = br##"<beans><bean class="org.apache.ignite.configuration.IgniteConfiguration"><property name="userAttributes"><map><entry key="quartier.io/cluster-name" value="#{T(java.lang.Runtime).exec('id')}"/></map></property></bean></beans>"##;
+        let out = prepare(
+            &settings_instance(),
+            Some(&t),
+            &current(&t),
+            &SettingsFile::Found(hostile.to_vec()),
+        )
+        .unwrap_err();
+        assert_eq!(out.reason(), "SettingsInvalid");
+        assert!(out.refused());
+        assert!(
+            out.message().contains("userAttributes"),
+            "{}",
+            out.message()
+        );
+        assert!(!out.message().contains("Runtime"), "{}", out.message());
+    }
+
+    #[test]
+    fn a_parameter_in_both_the_file_and_values_is_invalid() {
+        let t: AppTemplate = example("apptemplate.yaml");
+        let mut obj = settings_instance();
+        obj.spec.values.insert("walMode".into(), "FSYNC".into());
+        let out = prepare(
+            &obj,
+            Some(&t),
+            &current(&t),
+            &SettingsFile::Found(example_settings()),
+        )
+        .unwrap_err();
+        assert_eq!(out.reason(), "SettingsInvalid");
+        assert!(out.message().contains("walMode"), "{}", out.message());
+    }
+
+    /// The file's values are validated like any value: the locked port is refused.
+    #[test]
+    fn values_from_a_settings_file_are_validated() {
+        let t: AppTemplate = example("apptemplate.yaml");
+        let locked = br#"<beans><bean class="org.apache.ignite.configuration.IgniteConfiguration"><property name="clientConnectorConfiguration"><bean class="org.apache.ignite.configuration.ClientConnectorConfiguration"><property name="port" value="10900"/></bean></property></bean></beans>"#;
+        let out = prepare(
+            &settings_instance(),
+            Some(&t),
+            &current(&t),
+            &SettingsFile::Found(locked.to_vec()),
+        )
+        .unwrap_err();
+        assert_eq!(out.reason(), "ValuesInvalid");
+        assert!(
+            out.message().contains("thinClientPort"),
+            "{}",
+            out.message()
+        );
+    }
+
+    /// The admission policy is still checked first: no file is read for a template whose
+    /// policy is missing.
+    #[test]
+    fn the_admission_policy_is_checked_before_the_settings_file() {
+        let t: AppTemplate = example("apptemplate.yaml");
+        let out = prepare(
+            &settings_instance(),
+            Some(&t),
+            &InstalledPolicy::default(),
+            &SettingsFile::NoConfigMap,
+        )
+        .unwrap_err();
+        assert_eq!(out.reason(), "AdmissionPolicyMissing");
+    }
+
+    #[test]
+    fn a_settings_configmap_requeues_the_instances_naming_it() {
+        let named = Arc::new(settings_instance());
+        let mut other_ns = settings_instance();
+        other_ns.metadata.namespace = Some("elsewhere".into());
+        let plain: Arc<AppInstance> = Arc::new(example("appinstance.yaml"));
+        let all = [named.clone(), Arc::new(other_ns), plain];
+        let ns = named.namespace().unwrap();
+        assert_eq!(
+            instances_reading_settings(&all, &ns, "orders-settings"),
+            vec![ObjectRef::from_obj(named.as_ref())]
+        );
+        assert_eq!(instances_reading_settings(&all, &ns, "other"), vec![]);
     }
 
     #[test]

@@ -40,6 +40,38 @@ spec:
           spec:
             description: A request for one application built from one template version.
             properties:
+              settingsFrom:
+                description: |-
+                  A settings file to read more values from (ADR-0015): Ignite's Spring XML for an
+                  Ignite template. The controller parses it into values for the template's
+                  parameters, refusing anything it cannot map, and a parameter set both here and in
+                  `values`. Admission does not see inside it; the controller checks every value.
+                nullable: true
+                properties:
+                  configMapKeyRef:
+                    description: |-
+                      A key of a `ConfigMap` in the instance's namespace. The `ConfigMap` must carry the
+                      label `quartier.io/settings: "true"`, which is what the controller watches.
+                    properties:
+                      key:
+                        description: The key holding the file, as `ConfigMap` keys are spelled.
+                        maxLength: 253
+                        minLength: 1
+                        pattern: ^[-._a-zA-Z0-9]+$
+                        type: string
+                      name:
+                        description: "The `ConfigMap`'s name: a DNS subdomain, as every object name is."
+                        maxLength: 253
+                        minLength: 1
+                        pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$
+                        type: string
+                    required:
+                    - key
+                    - name
+                    type: object
+                required:
+                - configMapKeyRef
+                type: object
               templateRef:
                 description: The template, and the exact version of it, this instance is built from.
                 properties:

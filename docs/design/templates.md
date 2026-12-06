@@ -104,6 +104,14 @@ What the Ignite builder (`crates/quartier-render/src/ignite.rs`) makes of it:
 | `walMode` | The data storage configuration's `walMode` |
 | `thinClientPort` | The thin client connector's port, the readiness probe's port and the connection Secret's `port` and `thin-client` keys |
 
+A customer may also write the first five in Ignite's own Spring XML, in a labelled ConfigMap the
+instance names in `spec.settingsFrom`, or through `quartier instance from-settings`
+([ADR-0015](../adr/0015-settings-file-ingest.md)). The settings ingest
+(`crates/quartier-render/src/ingest.rs`) is this table read backwards: `maxSize` must be a whole
+number of MiB, and anything the table does not list is refused, never dropped, including what
+the builder sets itself. `heapMiB` is a JVM option, not XML, so it stays in `spec.values`. The
+file never reaches the VM: the values taken from it are validated and rendered like any other.
+
 The settings file also sets `clusterStateOnStart` to `ACTIVE`, but Ignite ignores it on a
 persistent node's first start and leaves the cluster inactive. So when `persistence` is on, a
 oneshot `ignite-activate.service` runs `control.sh --set-state ACTIVE --yes` against the node's

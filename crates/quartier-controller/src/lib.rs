@@ -8,8 +8,10 @@
 //! 1. get the `AppTemplate` named by `spec.templateRef.name` and its admission policy and
 //!    binding; refuse when there is no template, when its version is not the pinned one,
 //!    when its parameters fail their own checks, when its admission policy is missing or
-//!    not the one generated from it (ADR-0012), when the values fail the parameters, or
-//!    when rendering fails ([`decide::prepare`]);
+//!    not the one generated from it (ADR-0012), when the settings file the instance names
+//!    in a labelled `ConfigMap` cannot be read or is refused (ADR-0015), when the values
+//!    (its own and the file's) fail the parameters, or when rendering fails
+//!    ([`decide::prepare`]);
 //! 2. if a VM exists that was built from other user-data (its `quartier.io/rendered-digest`
 //!    annotation), class or image, delete it and wait until it is gone: a plain replace,
 //!    rolling and surge replacement are roadmap 04 (A4) ([`decide::vm_plan`]);
@@ -43,7 +45,7 @@ use futures::StreamExt;
 use k8s_openapi::api::admissionregistration::v1::{
     ValidatingAdmissionPolicy, ValidatingAdmissionPolicyBinding,
 };
-use k8s_openapi::api::core::v1::Secret;
+use k8s_openapi::api::core::v1::{ConfigMap, Secret};
 use k8s_openapi::api::rbac::v1::{Role, RoleBinding};
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::OwnerReference;
 use kube::api::{Api, Patch, PatchParams};
@@ -55,7 +57,7 @@ use quartier_api::{AppInstance, AppTemplate};
 use quartier_banlieue::{FIELD_MANAGER, MANAGED_SELECTOR, Vm, VmClient};
 use tracing::{debug, info, warn};
 
-use crate::decide::{InstalledPolicy, Outcome, Step, VmPlan};
+use crate::decide::{InstalledPolicy, Outcome, SettingsFile, Step, VmPlan};
 
 /// How long to wait after a failed reconcile.
 const RETRY: Duration = Duration::from_secs(30);
@@ -112,7 +114,8 @@ pub async fn run(client: Client, settings: Settings) {
     let managed = || watcher::Config::default().labels(MANAGED_SELECTOR);
     let controller = Controller::new(instances, watcher::Config::default());
     let store = controller.store();
-    let (policy_store, binding_store) = (store.clone(), store.clone());
+    let (policy_store, binding_store, settings_store) =
+        (store.clone(), store.clone(), store.clone());
     let recorder = Recorder::new(
         client.clone(),
         Reporter {
@@ -140,9 +143,21 @@ pub async fn run(client: Client, settings: Settings) {
             move |policy| policy_instances(&policy_store.state(), &policy.name_any()),
         )
         .watches(
-            Api::<ValidatingAdmissionPolicyBinding>::all(client),
+            Api::<ValidatingAdmissionPolicyBinding>::all(client.clone()),
             managed(),
             move |binding| policy_instances(&binding_store.state(), &binding.name_any()),
+        )
+        // Only labelled ConfigMaps are cached or watched (ADR-0015).
+        .watches(
+            Api::<ConfigMap>::all(client),
+            watcher::Config::default().labels(&format!("{}=true", decide::SETTINGS_LABEL)),
+            move |cm| {
+                decide::instances_reading_settings(
+                    &settings_store.state(),
+                    &cm.namespace().unwrap_or_default(),
+                    &cm.name_any(),
+                )
+            },
         )
         .shutdown_on_signal()
         .run(reconcile, error_policy, ctx)
@@ -176,7 +191,8 @@ async fn reconcile(obj: Arc<AppInstance>, ctx: Arc<Context>) -> Result<Action, E
         Some(t) => installed_policy(&ctx.client, &t.name_any()).await?,
         None => InstalledPolicy::default(),
     };
-    let outcome = match decide::prepare(&obj, template.as_ref(), &installed) {
+    let settings = settings_file(&ctx.client, &namespace, &obj).await?;
+    let outcome = match decide::prepare(&obj, template.as_ref(), &installed, &settings) {
         Err(refusal) => refusal,
         Ok(prepared) => build(&obj, &namespace, &prepared, &ctx).await?,
     };
@@ -192,6 +208,39 @@ fn policy_instances(
     decide::template_of_policy(name)
         .map(|template| decide::instances_using(instances, template))
         .unwrap_or_default()
+}
+
+/// The settings file the instance names (ADR-0015), read from its `ConfigMap`. Never logged:
+/// it is customer data.
+async fn settings_file(
+    client: &Client,
+    namespace: &str,
+    obj: &AppInstance,
+) -> Result<SettingsFile, Error> {
+    let Some(source) = &obj.spec.settings_from else {
+        return Ok(SettingsFile::NotNamed);
+    };
+    let r = &source.config_map_key_ref;
+    // The name goes into a request path only once it is known to be an object name.
+    if !quartier_schema::template_name_ok(&r.name) {
+        return Ok(SettingsFile::NoConfigMap);
+    }
+    let Some(cm) = Api::<ConfigMap>::namespaced(client.clone(), namespace)
+        .get_opt(&r.name)
+        .await?
+    else {
+        return Ok(SettingsFile::NoConfigMap);
+    };
+    if cm.labels().get(decide::SETTINGS_LABEL).map(String::as_str) != Some("true") {
+        return Ok(SettingsFile::Unlabelled);
+    }
+    let text = cm.data.as_ref().and_then(|d| d.get(&r.key));
+    let bytes = cm.binary_data.as_ref().and_then(|d| d.get(&r.key));
+    Ok(match (text, bytes) {
+        (Some(t), _) => SettingsFile::Found(t.clone().into_bytes()),
+        (None, Some(b)) => SettingsFile::Found(b.0.clone()),
+        (None, None) => SettingsFile::NoKey,
+    })
 }
 
 /// The digest annotations of the template's installed admission policy and binding.

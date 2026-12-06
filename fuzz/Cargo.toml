@@ -1,9 +1,10 @@
 # Copyright (c) 2026 Erick Bourgeois, quartier
 # SPDX-License-Identifier: Apache-2.0
 
-# cargo-fuzz targets for the security core (roadmaps 01 and 02): the validator and the
-# renderer. Not a member of the main workspace: it needs nightly and libFuzzer. Run with
-# `make fuzz` (every target) or `cargo +nightly fuzz run <target>`.
+# cargo-fuzz targets for the security core (roadmaps 01 and 02): the validator, the
+# renderer and the settings ingest (ADR-0015). Not a member of the main workspace: it
+# needs nightly and libFuzzer. Run with `make fuzz` (every target) or
+# `cargo +nightly fuzz run <target>`.
 [package]
 name = "quartier-fuzz"
 version = "0.0.0"
@@ -38,6 +39,13 @@ bench = false
 [[bin]]
 name = "render"
 path = "fuzz_targets/render.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ingest"
+path = "fuzz_targets/ingest.rs"
 test = false
 doc = false
 bench = false
