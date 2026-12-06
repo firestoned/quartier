@@ -191,6 +191,11 @@ try (IgniteClient client = Ignition.startClient(cfg)) {
 `SSLContext.getInstance("TLSv1.3")` and a custom `X509TrustManager`); Ignite's
 `SslContextFactory` with a truststore holding the fetched certificate works as well.
 
+Other clients need TLS 1.3 allowed explicitly where their default is older. The Python thin
+client (pyignite 0.6) defaults to TLS 1.2, which the node refuses: pass
+`ssl_version=ssl.PROTOCOL_TLS` (it then negotiates TLS 1.3) along with `use_ssl=True`. Its
+TLS is Python's OpenSSL, which offers `X25519MLKEM768` first from OpenSSL 3.5.
+
 ## 6. Change, upgrade, delete
 
 - **Change a value:** edit `spec.values`. The rendered digest changes and the VM is replaced, not

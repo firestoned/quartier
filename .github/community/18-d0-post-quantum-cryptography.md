@@ -80,6 +80,11 @@ also adds a post-quantum task to each roadmap that introduces cryptography.
   the rendered user-data with cloud-init and systemd and asserts the negotiated group, that a
   plaintext client and TLS 1.2 are refused, and that `ignite-activate` reaches `ACTIVE`
   through `control.sh` over TLS.
+- **On the lab hypervisor**, by hand: the `2.17.0-2` instance reached `Serving` 1m44s after
+  it was applied. From a pod in the lab cluster, OpenSSL 3.5 negotiated `X25519MLKEM768`
+  (forced and by default) and was refused TLS 1.2, and a Python thin client over TLS 1.3
+  wrote and read a key while a plaintext one was refused. The controller there logged
+  `tls_group` `X25519MLKEM768` against the lab cluster's API server.
 - **The certificate.** A first-boot oneshot, `ignite-tls`, makes an EC P-256 key and a
   self-signed `SHA256withECDSA` certificate with `keytool` into a PKCS12 keystore at
   `/var/lib/ignite/tls/node.p12` (directory `0700`, owned by `ignite`); the key never leaves

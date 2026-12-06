@@ -53,8 +53,8 @@ does not authenticate clients (R-10, narrowed). What is not post-quantum is list
 so is the node's certificate (R-15). Ignite's discovery and communication ports stay
 plaintext, bound to loopback (R-17). The JVM now comes from Adoptium rather than Debian, so
 Debian's security updates no longer cover it (R-16). The `2.17.0-2` template has booted in a
-container with real cloud-init and systemd (`make ignite-tls-check`, by hand); its run on the
-lab hypervisor is still pending.
+container with real cloud-init and systemd (`make ignite-tls-check`, by hand) and on the lab
+hypervisor (2026-12-06), where a client in the cluster negotiated `X25519MLKEM768`.
 
 ## 2. Components
 

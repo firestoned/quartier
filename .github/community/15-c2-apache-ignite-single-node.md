@@ -42,7 +42,12 @@ Ignite exercises state; clustering follows in roadmap 16.
       self-signed EC P-256 certificate made in the guest by `ignite-tls`, activation over
       TLS, plaintext refused; discovery and communication on loopback (ADR-0016, template
       `2.17.0-2`; `make ignite-tls-check`, by hand)
-- [ ] Lab hypervisor run of `2.17.0-2`: `Serving`, a thin client over TLS writes and reads
+- [x] Lab hypervisor run of `2.17.0-2`, by hand, 2026-12-06: `Serving` 1m44s after the
+      instance was applied; from a pod in the lab cluster, OpenSSL 3.5 negotiated
+      `X25519MLKEM768` (forced and by default), TLS 1.2 was refused, the certificate was the
+      node's own (`CN=quartier-ignite`, 90 days); a Python thin client (pyignite 0.6.1) over
+      TLS 1.3 found the cluster `ACTIVE` and wrote and read a key, and a plaintext client was
+      refused
 - [ ] Data disk for the persistence directory, retained across a rebuild
 - [ ] Health probe that gates `Ready` (the node serves, not merely boots) (today a TCP
       connection to the thin client port gates `Ready`)
