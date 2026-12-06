@@ -12,6 +12,6 @@ metadata:
 spec:
   templateRef:
     name: apache-ignite
-    version: 2.17.0-1
+    version: 2.17.0-2
   values:
     heapMiB: 999999

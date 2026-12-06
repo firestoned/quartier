@@ -90,6 +90,12 @@ pub struct Unit {
     pub requires: Vec<UnitName>,
     /// `StartLimitIntervalSec=`; `Some(0)` never stops restarting.
     pub start_limit_interval_sec: Option<u32>,
+    /// `ConditionPathExists=!<path>`: the unit is skipped when the path exists. A skipped
+    /// unit is not a failed one, so a unit that `Requires=` it still starts; this makes a
+    /// first-boot oneshot (generating a key, say) a no-op on every later boot. A
+    /// [`SafePath`] holds no control character, `%` or whitespace, so the line cannot be
+    /// broken or turned into a specifier.
+    pub skip_if_exists: Option<SafePath>,
     /// `User=`: never root.
     pub user: AccountName,
     /// `Group=`.
@@ -151,6 +157,9 @@ impl Unit {
         }
         if let Some(sec) = self.start_limit_interval_sec {
             let _ = writeln!(out, "StartLimitIntervalSec={sec}");
+        }
+        if let Some(path) = &self.skip_if_exists {
+            let _ = writeln!(out, "ConditionPathExists=!{path}");
         }
         let _ = writeln!(out);
         let _ = writeln!(out, "[Service]");
@@ -245,6 +254,7 @@ pub(crate) mod tests {
             service_type: ServiceType::Simple,
             requires: vec![],
             start_limit_interval_sec: None,
+            skip_if_exists: None,
             user: AccountName::new("app").unwrap(),
             group: AccountName::new("app").unwrap(),
             exec_start: vec![
@@ -286,6 +296,37 @@ pub(crate) mod tests {
             "\nAfter=network-online.target app.service\nRequires=app.service\n\
              StartLimitIntervalSec=0\n\n[Service]\nType=oneshot\n"
         ));
+    }
+
+    #[test]
+    fn a_first_boot_oneshot_is_skipped_once_its_output_exists() {
+        let mut u = unit();
+        u.service_type = ServiceType::Oneshot;
+        u.skip_if_exists = Some(SafePath::new("/var/lib/app/tls/node.p12").unwrap());
+        let text = u.to_unit_file().unwrap();
+        assert!(
+            text.contains("\nConditionPathExists=!/var/lib/app/tls/node.p12\n\n[Service]\n"),
+            "{text}"
+        );
+        assert_eq!(text.matches("ConditionPathExists=").count(), 1);
+        assert!(!unit().to_unit_file().unwrap().contains("Condition"));
+    }
+
+    #[test]
+    fn a_condition_path_cannot_carry_a_newline_or_specifier() {
+        // The field is a SafePath: whatever would break the line or expand is refused
+        // before a Unit can hold it.
+        for bad in [
+            "/var/lib/app/a\nExecStartPre=/bin/id",
+            "/var/lib/app/a\rb",
+            "/var/lib/app/a\0b",
+            "/var/lib/app/%h",
+            "/var/lib/app/a b",
+            "!/var/lib/app/x",
+            "/var/lib/app/../../etc/shadow",
+        ] {
+            assert!(SafePath::new(bad).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

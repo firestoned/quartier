@@ -54,10 +54,10 @@ focused: S is 1 to 2 weeks, M is 3 to 4, L is 6 or more.
 | 12 | B6 | Compliance evidence | S | ⛔ not started | [12-b6-compliance-evidence.md](.github/community/12-b6-compliance-evidence.md) |
 | 13 | C0 | Authoring kit | M | ⛔ not started | [13-c0-authoring-kit.md](.github/community/13-c0-authoring-kit.md) |
 | 14 | C1 | OTEL host agent | M | ⛔ not started | [14-c1-otel-host-agent.md](.github/community/14-c1-otel-host-agent.md) |
-| 15 | C2 | Apache Ignite, single node | M | 🔶 in progress (the template, its render and its VM path built; Java and Ignite installed at first boot until roadmap 08; proven on the lab hypervisor 2026-11-30, data does not yet survive a rebuild) | [15-c2-apache-ignite-single-node.md](.github/community/15-c2-apache-ignite-single-node.md) |
+| 15 | C2 | Apache Ignite, single node | M | 🔶 in progress (the template, its render and its VM path built; the Temurin JRE 27 and Ignite installed at first boot until roadmap 08; the thin client serves TLS 1.3 only, X25519MLKEM768 first, since `2.17.0-2` (ADR-0016); proven on the lab hypervisor 2026-11-30, data does not yet survive a rebuild) | [15-c2-apache-ignite-single-node.md](.github/community/15-c2-apache-ignite-single-node.md) |
 | 16 | C3 | Apache Ignite, clustered | L | ⛔ not started | [16-c3-apache-ignite-clustered.md](.github/community/16-c3-apache-ignite-clustered.md) |
 | 17 | C4 | GridGain | M | ⛔ not started | [17-c4-gridgain.md](.github/community/17-c4-gridgain.md) |
-| 18 | D0 | Post-quantum cryptography | M | 🔶 in progress (ADR-0014; the controller negotiates X25519MLKEM768 with the API server, logged and proven in kind; the guest's curl and apt offer it; open: Ignite's ports are plaintext until roadmap 09, every signature classical, R-12 to R-14) | [18-d0-post-quantum-cryptography.md](.github/community/18-d0-post-quantum-cryptography.md) |
+| 18 | D0 | Post-quantum cryptography | M | ✅ done (2026-12-06: every key exchange quartier configures offers X25519MLKEM768 first, proven by tests: the controller to the API server in kind, Ignite's thin client by TLS 1.3 on the Temurin JRE 27, ADR-0014, ADR-0016; no customer-data path is plaintext; every classical signature inventoried, R-12 to R-14, and revisited each release) | [18-d0-post-quantum-cryptography.md](.github/community/18-d0-post-quantum-cryptography.md) |
 
 Statuses: ✅ done · 🔶 in progress · ⛔ not started · 📄 reference doc.
 

@@ -1,0 +1,25 @@
+# Copyright (c) 2026 Erick Bourgeois, quartier
+# SPDX-License-Identifier: Apache-2.0
+#
+# The "VM" dev/ignite/tls-check.sh boots: Debian 13 (the release the templates target)
+# with systemd as PID 1 and real cloud-init, reading the rendered user-data from a NoCloud
+# seed mounted at /var/lib/cloud/seed/nocloud. Everything else (packages, users, files,
+# units) comes from the user-data, exactly as on a VM. The rest is what Debian's cloud
+# images carry and cloud-init expects (iproute2, openssh-server for host keys; without them
+# cloud-init ends "degraded done"); openssl arrives with ca-certificates there too, and
+# the check's s_client uses it.
+ARG BASE=docker.io/library/debian:13
+FROM ${BASE}
+
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      systemd systemd-sysv dbus cloud-init ca-certificates openssl iproute2 openssh-server \
+ && apt-get clean && rm -rf /var/lib/apt/lists/*
+
+# Container-only: NoCloud from the seed directory and nothing else, and no network
+# configuration (podman owns the container's network). Neither touches the user-data.
+RUN printf 'datasource_list: [NoCloud, None]\nnetwork:\n  config: disabled\n' \
+      > /etc/cloud/cloud.cfg.d/90-quartier-ignite-check.cfg
+
+STOPSIGNAL SIGRTMIN+3
+CMD ["/sbin/init"]

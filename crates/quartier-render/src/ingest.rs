@@ -330,6 +330,12 @@ fn ignite(text: &str) -> Result<SettingsValues, Refusal> {
                     out.insert("thinClientPort".to_owned(), json!(port));
                     Ok(())
                 }
+                // The port's TLS (ADR-0016) is the builder's: the keystore, the protocol
+                // and whether TLS is on at all are never a customer's to set.
+                "sslEnabled"
+                | "useIgniteSslContextFactory"
+                | "sslContextFactory"
+                | "sslClientAuth" => Err(refusal(here, "set by the template")),
                 _ => Err(refusal(here, "a property quartier does not take")),
             })
         }
@@ -601,6 +607,37 @@ mod tests {
             "dataStorageConfiguration/defaultDataRegionConfiguration/name"
         );
         assert_eq!(r.rule, "set by the template");
+    }
+
+    #[test]
+    fn the_thin_client_tls_settings_are_the_templates() {
+        let connector = |inner: &str| {
+            doc(&format!(
+                r#"<property name="clientConnectorConfiguration"><bean class="org.apache.ignite.configuration.ClientConnectorConfiguration"><property name="port" value="10800"/>{inner}</bean></property>"#
+            ))
+        };
+        for (name, body) in [
+            (
+                "sslEnabled",
+                r#"<property name="sslEnabled" value="false"/>"#,
+            ),
+            (
+                "useIgniteSslContextFactory",
+                r#"<property name="useIgniteSslContextFactory" value="true"/>"#,
+            ),
+            (
+                "sslClientAuth",
+                r#"<property name="sslClientAuth" value="true"/>"#,
+            ),
+            (
+                "sslContextFactory",
+                r#"<property name="sslContextFactory"><bean class="org.apache.ignite.ssl.SslContextFactory"><property name="keyStoreFilePath" value="/tmp/k.p12"/></bean></property>"#,
+            ),
+        ] {
+            let r = refused(&connector(body));
+            assert_eq!(r.place, format!("clientConnectorConfiguration/{name}"));
+            assert_eq!(r.rule, "set by the template", "{name}");
+        }
     }
 
     #[test]

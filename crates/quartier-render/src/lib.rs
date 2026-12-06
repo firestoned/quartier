@@ -442,10 +442,12 @@ pub(crate) mod tests {
         assert_eq!(
             paths,
             [
+                "/etc/systemd/system/ignite-tls.service",
                 "/etc/systemd/system/ignite.service",
                 "/etc/systemd/system/ignite-activate.service",
                 "/etc/ignite/ignite.xml",
                 "/opt/ignite/apache-ignite-2.17.0-bin.zip.sha512",
+                "/opt/ignite/OpenJDK27U-jre_x64_linux_hotspot_27.0.1.1_4.tar.gz.sha512",
             ]
         );
         assert!(files(&doc).iter().all(|f| f["defer"] == true));
@@ -459,6 +461,57 @@ pub(crate) mod tests {
         assert_eq!(
             file_content(&doc, ignite::CONFIG_PATH),
             ignite::xml(&ignite::config(&default_values(), &context()).unwrap()).unwrap()
+        );
+    }
+
+    #[test]
+    fn the_jre_is_digest_checked_then_unpacked_and_no_java_package_remains() {
+        let doc = yaml(&baseline().user_data);
+        let runcmd = doc["runcmd"].as_array().unwrap();
+        let java = "/opt/ignite/OpenJDK27U-jre_x64_linux_hotspot_27.0.1.1_4.tar.gz";
+        assert_eq!(
+            file_content(&doc, &format!("{java}.sha512")),
+            format!("{}  {java}\n", template().workload.artifacts[1].sha512)
+        );
+        // The JRE is digest-checked, then unpacked into JAVA_HOME, before any unit starts.
+        let check = runcmd
+            .iter()
+            .position(|c| {
+                c == &serde_json::json!([
+                    "sha512sum",
+                    "--check",
+                    "--strict",
+                    "--quiet",
+                    format!("{java}.sha512")
+                ])
+            })
+            .expect("the JRE's digest is checked");
+        assert_eq!(
+            runcmd[check + 1],
+            serde_json::json!([
+                "tar",
+                "--extract",
+                "--gzip",
+                "--no-same-owner",
+                "--file",
+                java,
+                "--directory",
+                ignite::JAVA_HOME,
+                "--strip-components",
+                "1"
+            ])
+        );
+        let reload = runcmd
+            .iter()
+            .position(|c| c == &serde_json::json!(["systemctl", "daemon-reload"]))
+            .expect("units are loaded");
+        assert!(reload > check + 1, "the JRE is in place before any unit");
+        assert!(
+            !doc["packages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p.as_str().unwrap().contains("openjdk"))
         );
     }
 

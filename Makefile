@@ -7,7 +7,7 @@
 .PHONY: all help fmt fmt-check lint test deny audit check ci-preempt sbom crds policies cloud-init-schema fuzz build dist dist-darwin \
         dist-chmod image manifests release-assets release-assets-test set-version set-version-test \
         kind-install kind-create kind-delete kind-down kind-image kind-banlieue-crds kind-deploy kind-up kind-e2e kind-e2e-reconcile kind-e2e-admission kind-e2e-post-quantum kind-e2e-settings \
-        kind-e2e-ci kind-e2e-logs calm-validate calm-diagrams docs docs-serve docs-clean clean
+        kind-e2e-ci kind-e2e-logs ignite-tls-check calm-validate calm-diagrams docs docs-serve docs-clean clean
 
 # kind: a throwaway cluster for the live tier (docs/guides/testing.md).
 KIND_VERSION       ?= 0.33.0
@@ -325,6 +325,14 @@ kind-e2e-logs: ## What a failing live suite needs: the controller's logs, every 
 	-$(KIND_KUBECTL) get appinstances -A -o yaml
 	-$(KIND_KUBECTL) get events -A --field-selector involvedObject.kind=AppInstance
 	-$(KIND_KUBECTL) -n quartier-system logs deploy/quartier-controller --tail=200
+
+# ----- The Ignite node, booted (by hand, never in CI) --------------------------------
+
+# Downloads a few hundred MB and boots systemd in rootless podman, so it is a by-hand check
+# like the lab run, not part of kind-e2e or CI. CONTAINER_CLI is not consulted: podman only.
+ignite-tls-check: ## By hand: boot the Ignite example's user-data (cloud-init + systemd in podman); check ACTIVE over TLS 1.3, X25519MLKEM768, no plaintext, no TLS 1.2
+	cargo build -q -p quartier-cli
+	CONTAINER_CLI=podman QUARTIER_CLI=target/debug/quartier ./dev/ignite/tls-check.sh
 
 # ----- CALM (architecture-as-code, FINOS) --------------------------------------
 

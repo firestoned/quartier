@@ -51,7 +51,7 @@ expect() {
 # The digest the CLI renders for the file currently in the ConfigMap, plus heapMiB.
 expected_digest() {
   $kubectl -n default get configmap "$cm" -o jsonpath='{.data.ignite\.xml}' > "$tmp/settings.xml"
-  printf 'apiVersion: quartier.io/v1alpha1\nkind: AppInstance\nmetadata:\n  name: x\nspec:\n  templateRef:\n    name: apache-ignite\n    version: 2.17.0-1\n  values:\n    heapMiB: 2048\n' > "$tmp/heap.yaml"
+  printf 'apiVersion: quartier.io/v1alpha1\nkind: AppInstance\nmetadata:\n  name: x\nspec:\n  templateRef:\n    name: apache-ignite\n    version: 2.17.0-2\n  values:\n    heapMiB: 2048\n' > "$tmp/heap.yaml"
   "$cli" instance from-settings "$template" "$tmp/settings.xml" --name "$name" --namespace default --values "$tmp/heap.yaml" > "$tmp/instance.yaml"
   "$cli" template render "$template" --values "$tmp/instance.yaml" --dry-run | sha256sum | awk '{print $1}'
 }

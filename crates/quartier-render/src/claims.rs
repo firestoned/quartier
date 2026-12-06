@@ -86,7 +86,7 @@ impl Workload {
 
     /// Checks the workload is self-consistent: every path under its allow-list, owners
     /// and unit accounts are its own users (or root, for owners), every client port is
-    /// one it listens on, and every unzip target is a directory it declares.
+    /// one it listens on, and every unpack target is a directory it declares.
     pub fn check(&self) -> Result<(), Error> {
         let unit_names: Vec<UnitName> = self.units.iter().map(|u| u.name.clone()).collect();
         let allow = AllowList::new(&self.app, &unit_names)?;
@@ -114,10 +114,13 @@ impl Workload {
         for a in &self.artifacts {
             allow.check(&a.dest)?;
             allow.check(&a.checksum_path()?)?;
-            if let Some(into) = &a.unzip_into
-                && !self.directories.iter().any(|d| &d.path == into)
+            if let Some(unpack) = &a.unpack
+                && !self.directories.iter().any(|d| &d.path == unpack.target())
             {
-                return refuse(format!("unzip target {into} is not a declared directory"));
+                return refuse(format!(
+                    "unpack target {} is not a declared directory",
+                    unpack.target()
+                ));
             }
         }
         for u in &self.units {
@@ -133,7 +136,12 @@ impl Workload {
                     u.name
                 ));
             }
-            for p in u.read_write_paths.iter().chain(&u.working_directory) {
+            for p in u
+                .read_write_paths
+                .iter()
+                .chain(&u.working_directory)
+                .chain(&u.skip_if_exists)
+            {
                 allow.check(p)?;
             }
         }
@@ -185,7 +193,7 @@ pub fn check_claims(workloads: &[Workload]) -> Result<Vec<Claim>, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::primitives::{HttpsUrl, Mode, Sha512};
+    use crate::primitives::{HttpsUrl, Mode, Sha512, StripComponents, Unpack};
     use crate::unit::Restart;
 
     fn workload(app: &str, port: u16) -> Workload {
@@ -224,7 +232,9 @@ mod tests {
                 url: HttpsUrl::new("https://example.com/a.zip").unwrap(),
                 sha512: Sha512::new(&"0".repeat(128)).unwrap(),
                 dest: SafePath::new(&format!("/opt/{app}/a.zip")).unwrap(),
-                unzip_into: Some(SafePath::new(&format!("/opt/{app}")).unwrap()),
+                unpack: Some(Unpack::Zip {
+                    into: SafePath::new(&format!("/opt/{app}")).unwrap(),
+                }),
             }],
             packages: vec![],
             units: vec![Unit {
@@ -233,6 +243,7 @@ mod tests {
                 service_type: crate::unit::ServiceType::Simple,
                 requires: vec![],
                 start_limit_interval_sec: None,
+                skip_if_exists: None,
                 user: account.clone(),
                 group: account,
                 exec_start: vec![format!("/opt/{app}/run")],
@@ -364,12 +375,39 @@ mod tests {
     }
 
     #[test]
-    fn an_unclaimed_service_port_or_undeclared_unzip_target_is_refused() {
+    fn an_unclaimed_service_port_or_undeclared_unpack_target_is_refused() {
         let mut w = workload("app", 1);
         w.service_ports[0].port = 2;
         assert!(matches!(w.check(), Err(Error::Workload { .. })));
         let mut w = workload("app", 1);
-        w.artifacts[0].unzip_into = Some(SafePath::new("/opt/app/sub").unwrap());
+        w.artifacts[0].unpack = Some(Unpack::Zip {
+            into: SafePath::new("/opt/app/sub").unwrap(),
+        });
         assert!(matches!(w.check(), Err(Error::Workload { .. })));
+        let mut w = workload("app", 1);
+        w.artifacts[0].unpack = Some(Unpack::TarGz {
+            into: SafePath::new("/opt/app/sub").unwrap(),
+            strip_components: StripComponents::new(1).unwrap(),
+        });
+        assert!(matches!(w.check(), Err(Error::Workload { .. })));
+    }
+
+    #[test]
+    fn a_tarball_unpacks_into_a_declared_directory() {
+        let mut w = workload("app", 1);
+        w.artifacts[0].unpack = Some(Unpack::TarGz {
+            into: SafePath::new("/opt/app").unwrap(),
+            strip_components: StripComponents::new(1).unwrap(),
+        });
+        w.check().unwrap();
+    }
+
+    #[test]
+    fn a_unit_condition_path_outside_the_allow_list_is_refused() {
+        let mut w = workload("app", 1);
+        w.units[0].skip_if_exists = Some(SafePath::new("/var/lib/app/done").unwrap());
+        w.check().unwrap();
+        w.units[0].skip_if_exists = Some(SafePath::new("/etc/shadow").unwrap());
+        assert!(matches!(w.check(), Err(Error::Path { .. })));
     }
 }

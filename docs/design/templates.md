@@ -29,7 +29,7 @@ kind: AppTemplate
 metadata:
   name: apache-ignite
 spec:
-  version: 2.17.0-1
+  version: 2.17.0-2
   description: Apache Ignite 2.17, single server node
   license: Apache-2.0
   # The node's state lives on the VM's own disk for now, so a rebuild starts empty; this
@@ -73,7 +73,6 @@ spec:
   workload:
     kind: Ignite
     packages:
-      - openjdk-21-jre-headless
       - unzip
       - curl
       - ca-certificates
@@ -83,6 +82,13 @@ spec:
         # From apache-ignite-2.17.0-bin.zip.sha512 beside the zip, and checked against
         # the downloaded file.
         sha512: cd14c9344cc91e9d328a4c4478d9686edc9e1065a0b558e345389a6241afcdfc29f927644cecaf1243a0db7e02113e4dd81ba2df44b65c75c8ec08cab3d405a1
+      - name: java
+        url: https://github.com/adoptium/temurin27-binaries/releases/download/jdk-27.0.1.1%2B4/OpenJDK27U-jre_x64_linux_hotspot_27.0.1.1_4.tar.gz
+        # Eclipse Temurin JRE 27.0.1.1+4, Linux x64. Adoptium publishes a SHA-256 beside
+        # the tarball (9e15835ca3451a0089aac2c3667c009bc2743b9cb15030a14c6f5ec05f8d5aaf);
+        # the downloaded file matched it, and this SHA-512 was computed from that file.
+        # JDK 27 or later is required: its TLS stack offers X25519MLKEM768 (JEP 527).
+        sha512: 1313a6f61f86d193a9bd8d21b96856150547829e698f5011a6e3f21aed14504418d913bda2828b655aaad490699b16693a17ed6e8355bcd5972d23c4032429bd
   machine:
     className: ignite-small
     imageName: debian-13-cloud
@@ -102,7 +108,7 @@ What the Ignite builder (`crates/quartier-render/src/ignite.rs`) makes of it:
 | `dataRegionMiB` | The default data region's `maxSize`, in bytes |
 | `persistence` | The default data region's `persistenceEnabled`; when on, the renderer also installs `ignite-activate.service` (below) |
 | `walMode` | The data storage configuration's `walMode` |
-| `thinClientPort` | The thin client connector's port, the readiness probe's port and the connection Secret's `port` and `thin-client` keys |
+| `thinClientPort` | The thin client connector's port (TLS 1.3 only, below), the readiness probe's port and the connection Secret's `port` and `thin-client` keys |
 
 A customer may also write the first five in Ignite's own Spring XML, in a labelled ConfigMap the
 instance names in `spec.settingsFrom`, or through `quartier instance from-settings`
@@ -115,8 +121,36 @@ file never reaches the VM: the values taken from it are validated and rendered l
 The settings file also sets `clusterStateOnStart` to `ACTIVE`, but Ignite ignores it on a
 persistent node's first start and leaves the cluster inactive. So when `persistence` is on, a
 oneshot `ignite-activate.service` runs `control.sh --set-state ACTIVE --yes` against the node's
-own thin client port on loopback, retrying until the node answers. Both units run as the
-`ignite` system user, never root, with the renderer's fixed hardening block.
+own thin client port on loopback, over TLS, retrying until the node answers.
+
+The builder also sets what no parameter reaches
+([ADR-0016](../adr/0016-tls-with-a-post-quantum-key-exchange-on-ignites-thin-client-port.md)):
+
+- **Java.** The template must name an artifact `java`: a Temurin JRE tarball
+  (`OpenJDK<major>U-jre_x64_linux_hotspot_<version>.tar.gz`) of major version 27 or later,
+  or the template is refused, because an older JRE has no ML-KEM in its TLS stack. It is
+  unpacked to `/opt/ignite/jre`, which every unit uses as `JAVA_HOME`; no `openjdk` package
+  is installed.
+- **Thin client TLS.** The connector has `sslEnabled` and an `SslContextFactory` with TLS 1.3
+  as its only protocol, and the JVM runs with
+  `-Djdk.tls.namedGroups=X25519MLKEM768,x25519,secp256r1,secp384r1`, so the hybrid group is
+  offered first and the classical ones only as a fallback. A plaintext client is refused.
+- **The certificate.** A oneshot `ignite-tls.service`, which `ignite.service` requires, runs
+  `keytool` to make an EC P-256 key and a self-signed `SHA256withECDSA` certificate for
+  `CN=quartier-ignite`, valid 90 days, in the PKCS12 keystore
+  `/var/lib/ignite/tls/node.p12` (directory mode `0700`, owned by `ignite`). The unit carries
+  `ConditionPathExists=!/var/lib/ignite/tls/node.p12`, so it does nothing once the keystore
+  exists. The keystore password is a fixed constant in the builder, not a secret: the
+  directory's mode protects the key, which never leaves the VM. The certificate is given to
+  no client, so it does not authenticate the node (threat model R-10).
+- **Discovery and communication** bind `127.0.0.1`: a single node's internal traffic never
+  leaves the VM.
+
+A settings file cannot change any of this: the ingest refuses `sslEnabled`,
+`useIgniteSslContextFactory`, `sslContextFactory` and `sslClientAuth` as set by the template.
+
+All three units run as the `ignite` system user, never root, with the renderer's fixed
+hardening block.
 
 | Field | Required | Meaning |
 | --- | --- | --- |
@@ -164,7 +198,7 @@ never the value.
 | Field | Meaning |
 | --- | --- |
 | `kind` | The workload builder in `quartier-render`, from a closed set. Today: `Ignite` (Apache Ignite 2.x, one server node, roadmap 15; `crates/quartier-render/src/ignite.rs`). A new kind is Rust code, not a template field |
-| `artifacts[]` | Downloads the workload needs: `name` (what the builder refers to, for Ignite `distribution`), `url` (`https://` only), `sha512` (lowercase hex). Fetched with `curl` restricted to https and checked with `sha512sum --check` before use; `runcmd` starts with `set -e`, so a mismatch stops the boot |
+| `artifacts[]` | Downloads the workload needs: `name` (what the builder refers to, for Ignite `distribution` and `java`), `url` (`https://` only), `sha512` (lowercase hex). Fetched with `curl` restricted to https and checked with `sha512sum --check` before use; `runcmd` starts with `set -e`, so a mismatch stops the boot. Only then does the builder unpack it, if it says so, into a directory the workload declares, with a fixed argv: a zip with `unzip -q -o`, a gzip tarball with `tar --extract --gzip --no-same-owner --strip-components <n>` (at most 4; GNU tar refuses `..` members, and every file stays owned by root). The template chooses neither the method nor the target |
 | `packages[]` | Distribution packages installed at first boot. Platform-chosen, never customer-settable |
 
 `artifacts` and `packages` are the interim install path until per-template images exist
@@ -193,7 +227,7 @@ metadata:
 spec:
   templateRef:
     name: apache-ignite
-    version: 2.17.0-1
+    version: 2.17.0-2
   values:
     clusterName: orders
     heapMiB: 2048

@@ -25,7 +25,7 @@ shell around them.
 | --- | --- | --- | --- |
 | `quartier-api` | `AppTemplate` and `AppInstance` types (kube derive, schemars), CRD generation (`make crds`), no logic | yes | 00 |
 | `quartier-schema` | Parameter types, bounds, patterns, locked values; `check_template`, `validate` (which alone builds a `Validated`) and `Schema` (a parameter list compiled once); `admission_policy`, which generates a `ValidatingAdmissionPolicy` and its binding in CEL from a template | yes, `forbid(unsafe_code)` | 01 |
-| `quartier-render` | Closed primitives (file, directory, user, unit, artifact, package; [ADR-0010](../adr/0010-closed-primitives-and-settings-file-refusals.md)), the Ignite workload builder, cloud-config and Spring XML from typed data, claims and conflict checks, the settings ingest ([ADR-0015](../adr/0015-settings-file-ingest.md)) | yes, `forbid(unsafe_code)` | 02 |
+| `quartier-render` | Closed primitives (file, directory, user, unit, artifact, package; [ADR-0010](../adr/0010-closed-primitives-and-settings-file-refusals.md)), the Ignite workload builder (its thin client on TLS 1.3 with a post-quantum key exchange, [ADR-0016](../adr/0016-tls-with-a-post-quantum-key-exchange-on-ignites-thin-client-port.md)), cloud-config and Spring XML from typed data, claims and conflict checks, the settings ingest ([ADR-0015](../adr/0015-settings-file-ingest.md)) | yes, `forbid(unsafe_code)` | 02 |
 | `quartier-banlieue` | The typed client for banlieue's `VirtualMachine` API on the pinned `banlieue-api`; the only crate that knows banlieue's types ([ADR-0002](../adr/0002-separate-project-one-way-client-of-banlieue.md)). Its `banlieue-crds` binary renders banlieue's CRD for the kind tier | no | 03 |
 | `quartier-controller` | The reconciler on the kube-rs runtime: fetch, validate, render, create, probe, status (`lib.rs`); every decision a pure function (`decide.rs`); the Secrets, Role and RoleBinding it writes (`objects.rs`); later lifecycle and rolling replacement | no | 00, 03, 04 |
 | `quartier-cli` | The `quartier` binary for template authors: `template lint` and `template render --dry-run` over files; `template publish` refuses until roadmap 13 | no | 13 |
@@ -82,7 +82,7 @@ flowchart LR
    the VM's name and the SHA-256 of the rendered user-data.
 5. **Probe.** Once banlieue reports the VM `Ready` with an address, the controller opens a TCP
    connection to the first service port (for Ignite, the thin client port 10800) from its own
-   pod, with a 3 second timeout, and tries again every 15 seconds until it answers.
+   pod, with a 3 second timeout (a TCP connect only, so it needs no TLS handshake), and tries again every 15 seconds until it answers.
 6. **Ready.** The controller writes the Secret `<instance>-connection` in the instance's
    namespace (`host`, `port`, and one key per named port, for Ignite `thin-client`) and the
    instance reports `Ready=True`, `Serving`, with its address.

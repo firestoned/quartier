@@ -1,0 +1,42 @@
+---
+source: crates/quartier-render/src/ignite.rs
+expression: u.to_unit_file().unwrap()
+---
+[Unit]
+Description=Generate the Apache Ignite node's TLS key once (quartier)
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+ConditionPathExists=!/var/lib/ignite/tls/node.p12
+
+[Service]
+Type=oneshot
+User=ignite
+Group=ignite
+ExecStart="/opt/ignite/jre/bin/keytool" "-genkeypair" "-alias" "node" "-keyalg" "EC" "-groupname" "secp256r1" "-sigalg" "SHA256withECDSA" "-dname" "CN=quartier-ignite" "-validity" "90" "-keystore" "/var/lib/ignite/tls/node.p12" "-storetype" "PKCS12" "-storepass" "quartier-self-signed" "-keypass" "quartier-self-signed"
+Environment="JAVA_HOME=/opt/ignite/jre"
+WorkingDirectory=/var/lib/ignite
+Restart=on-failure
+RestartSec=10
+ReadWritePaths=/var/lib/ignite
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

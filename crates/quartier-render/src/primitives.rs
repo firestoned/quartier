@@ -402,7 +402,93 @@ impl Sha512 {
     }
 }
 
-/// A download pinned by digest, placed at `dest` and optionally unzipped into a
+/// The most leading path components a tarball unpack may strip.
+pub const MAX_STRIP_COMPONENTS: u8 = 4;
+
+/// How many leading path components `tar --strip-components` drops: `0..=4`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StripComponents(u8);
+
+impl StripComponents {
+    /// Checks `n` and wraps it.
+    pub fn new(n: u8) -> Result<Self, Error> {
+        if n <= MAX_STRIP_COMPONENTS {
+            Ok(Self(n))
+        } else {
+            Err(Error::Primitive {
+                kind: "strip components",
+                reason: "more than 4",
+            })
+        }
+    }
+
+    /// The count.
+    pub fn get(self) -> u8 {
+        self.0
+    }
+}
+
+/// How an artifact is unpacked once its digest checks, into a directory the workload
+/// declares. Each choice renders as a fixed argv: only the paths (each a [`SafePath`])
+/// and the strip count vary, and all come from the builder, never from a customer value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unpack {
+    /// A zip: `unzip -q -o <dest> -d <into>`.
+    Zip {
+        /// The directory it is unpacked into.
+        into: SafePath,
+    },
+    /// A gzip tarball: `tar --extract --gzip --no-same-owner --file <dest> --directory
+    /// <into> --strip-components <n>`. GNU tar strips a leading `/` from member names and
+    /// refuses members holding `..` by default; `--no-same-owner` leaves every file owned
+    /// by root, whatever the archive records.
+    TarGz {
+        /// The directory it is unpacked into.
+        into: SafePath,
+        /// The leading components dropped from each member name.
+        strip_components: StripComponents,
+    },
+}
+
+impl Unpack {
+    /// The directory the artifact is unpacked into.
+    pub fn target(&self) -> &SafePath {
+        match self {
+            Self::Zip { into } | Self::TarGz { into, .. } => into,
+        }
+    }
+
+    /// The command that unpacks the file at `dest`, as argv.
+    pub fn argv(&self, dest: &SafePath) -> Vec<String> {
+        match self {
+            Self::Zip { into } => ["unzip", "-q", "-o", dest.as_str(), "-d", into.as_str()]
+                .map(str::to_owned)
+                .to_vec(),
+            Self::TarGz {
+                into,
+                strip_components,
+            } => {
+                let mut w = [
+                    "tar",
+                    "--extract",
+                    "--gzip",
+                    "--no-same-owner",
+                    "--file",
+                    dest.as_str(),
+                    "--directory",
+                    into.as_str(),
+                    "--strip-components",
+                ]
+                .map(str::to_owned)
+                .to_vec();
+                w.push(strip_components.get().to_string());
+                w
+            }
+        }
+    }
+}
+
+/// A download pinned by digest, placed at `dest` and optionally unpacked into a
 /// directory the workload declares. The renderer writes `<dest>.sha512` and runs
 /// `sha512sum --check` against it before anything reads the file.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -413,8 +499,8 @@ pub struct Artifact {
     pub sha512: Sha512,
     /// Where it is saved.
     pub dest: SafePath,
-    /// The directory a zip is unpacked into, if any.
-    pub unzip_into: Option<SafePath>,
+    /// How it is unpacked, if at all.
+    pub unpack: Option<Unpack>,
 }
 
 impl Artifact {
@@ -604,7 +690,7 @@ mod tests {
             url: HttpsUrl::new("https://example.com/a.zip").unwrap(),
             sha512: Sha512::new(&"0".repeat(128)).unwrap(),
             dest: SafePath::new("/opt/app/a.zip").unwrap(),
-            unzip_into: None,
+            unpack: None,
         };
         assert_eq!(a.checksum_path().unwrap().as_str(), "/opt/app/a.zip.sha512");
         assert_eq!(
@@ -615,10 +701,59 @@ mod tests {
 
     #[test]
     fn package_names_are_debian_shaped() {
-        Package::new("openjdk-21-jre-headless").unwrap();
+        Package::new("ca-certificates").unwrap();
         Package::new("libstdc++6").unwrap();
         for bad in ["", "a", "-x", "Unzip", "unzip curl", "x;id", "x=1.0"] {
             assert!(Package::new(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_zip_unpacks_with_a_fixed_argv() {
+        let u = Unpack::Zip {
+            into: SafePath::new("/opt/app").unwrap(),
+        };
+        assert_eq!(
+            u.argv(&SafePath::new("/opt/app/a.zip").unwrap()),
+            ["unzip", "-q", "-o", "/opt/app/a.zip", "-d", "/opt/app"]
+        );
+        assert_eq!(u.target().as_str(), "/opt/app");
+    }
+
+    #[test]
+    fn a_gzip_tarball_unpacks_with_a_fixed_argv() {
+        let u = Unpack::TarGz {
+            into: SafePath::new("/opt/app/jre").unwrap(),
+            strip_components: StripComponents::new(1).unwrap(),
+        };
+        assert_eq!(
+            u.argv(&SafePath::new("/opt/app/jre.tar.gz").unwrap()),
+            [
+                "tar",
+                "--extract",
+                "--gzip",
+                "--no-same-owner",
+                "--file",
+                "/opt/app/jre.tar.gz",
+                "--directory",
+                "/opt/app/jre",
+                "--strip-components",
+                "1"
+            ]
+        );
+        assert_eq!(u.target().as_str(), "/opt/app/jre");
+    }
+
+    #[test]
+    fn strip_components_is_bounded() {
+        for n in 0..=MAX_STRIP_COMPONENTS {
+            assert_eq!(StripComponents::new(n).unwrap().get(), n);
+        }
+        for n in [MAX_STRIP_COMPONENTS + 1, u8::MAX] {
+            assert!(
+                matches!(StripComponents::new(n), Err(Error::Primitive { .. })),
+                "{n}"
+            );
         }
     }
 }

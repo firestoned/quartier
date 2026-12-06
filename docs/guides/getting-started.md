@@ -29,8 +29,10 @@ read what it reports.
   (`debian-13-cloud`) are placeholders: set them to your cluster's names (step 2).
 - A VM network the controller's pod can reach: the readiness probe is a TCP connection from the
   controller to the VM's address.
-- Outbound access from the VMs to the package mirror and the artifact host the template pins,
-  until per-template images exist ([ADR-0009](../adr/0009-interim-first-boot-install.md)).
+- Outbound https access from the VMs to the package mirror and the artifact hosts the template
+  pins (for the Ignite example, `archive.apache.org` and GitHub, where Adoptium publishes the
+  Temurin JRE), until per-template images exist
+  ([ADR-0009](../adr/0009-interim-first-boot-install.md)).
 - `kubectl` with kustomize (built in), and a checkout of this repository.
 
 ## 1. Install the controller
@@ -143,9 +145,51 @@ kubectl -n default get secret "$secret" \
 ```
 
 The keys are `host`, `port` (the first service port) and one per named port; for Ignite,
-`thin-client`. Point a thin client at `host` and `port`. The thin client connector does not
-authenticate yet, so anything that can reach the VM's address can use it (see the
-[threat model](../security/threat-model.md)).
+`thin-client`. Point a thin client at `host` and `port`.
+
+The Ignite thin client port accepts **TLS 1.3 only**, offering the post-quantum hybrid
+`X25519MLKEM768` first
+([ADR-0016](../adr/0016-tls-with-a-post-quantum-key-exchange-on-ignites-thin-client-port.md)).
+A plaintext client, or one limited to TLS 1.2, is refused; a client that worked against
+template `2.17.0-1` must turn TLS on for `2.17.0-2`. To get the post-quantum key exchange
+rather than the classical fallback, run the client on a JDK 27 or later (its TLS stack has
+ML-KEM); an older JDK with TLS 1.3 (11 or later) still connects, classically.
+
+The node's certificate is self-signed, made on the VM at first boot, and nothing hands it to
+you, so **your client cannot authenticate the server**: TLS here protects the traffic against
+recording and passive observers, not against an active attacker on the path. The port does
+not authenticate clients either, so anything that can reach the VM's address can use it (see
+the [threat model](../security/threat-model.md), R-10). Both wait on workload identity
+(roadmap 09).
+
+Until then, the least bad option is trust on first use: fetch the certificate's fingerprint
+once, from a network path you trust, and pin it in the client.
+
+```bash
+openssl s_client -connect <address>:10800 -tls1_3 </dev/null 2>/dev/null \
+  | openssl x509 -noout -fingerprint -sha256
+```
+
+The certificate is made again when the VM is replaced (every change, and at least weekly), so
+the pin must be refreshed with it. With the Java thin client, require TLS and give it a trust
+manager that accepts only that fingerprint:
+
+```java
+ClientConfiguration cfg = new ClientConfiguration()
+    .setAddresses(host + ":" + port)
+    .setSslMode(SslMode.REQUIRED)
+    // A javax.net.ssl.SSLContext whose X509TrustManager accepts the server's certificate
+    // only when its SHA-256 fingerprint equals the pinned value. Never a trust-all manager
+    // in production: it would accept any interceptor's certificate.
+    .setSslContextFactory(() -> pinnedFingerprintContext(pinnedSha256));
+try (IgniteClient client = Ignition.startClient(cfg)) {
+    client.getOrCreateCache("orders").put(1, "first");
+}
+```
+
+`pinnedFingerprintContext` is yours to write (a few lines around
+`SSLContext.getInstance("TLSv1.3")` and a custom `X509TrustManager`); Ignite's
+`SslContextFactory` with a truststore holding the fetched certificate works as well.
 
 ## 6. Change, upgrade, delete
 

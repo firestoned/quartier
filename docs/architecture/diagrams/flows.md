@@ -34,7 +34,7 @@ flowchart TD
     t8["8. banlieue reconciles the VirtualMachine."]
     t9["9. banlieue reads the user-data from the Secret the VirtualMachine references."]
     t10["10. banlieue boots the VM; cloud-init runs the user-data (WaitingForAddress until banlieue reports an address)."]
-    t11["11. First boot installs the pinned packages and artifacts and starts the workload."]
+    t11["11. First boot installs the pinned packages and artifacts (for Ignite, the Temurin JRE 27 from its own host, rel-vm-temurin-host), makes the thin client's self-signed certificate and starts the workload."]
     t12["12. The controller opens a TCP connection to the first service port until it answers (ProbeFailing until then)."]
     t13["13. The controller writes the connection Secret and sets Ready=True with the reason Serving and the address."]
     t1 --> t2 --> t3 --> t4 --> t5 --> t6 --> t7 --> t8 --> t9 --> t10 --> t11 --> t12 --> t13
