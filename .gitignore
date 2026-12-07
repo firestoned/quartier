@@ -3,6 +3,9 @@
 /dist/
 # kind cluster kubeconfigs (make kind-up)
 /.kind/
+# grype, installed by make grype-install, and its report
+/.grype/
+grype*.sarif
 **/*.rs.bk
 *.pem
 *.key
