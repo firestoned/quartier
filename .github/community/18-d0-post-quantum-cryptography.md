@@ -97,6 +97,8 @@ also adds a post-quantum task to each roadmap that introduces cryptography.
   either leaves the VM.
 - **The Temurin download host** (`github.com`, which redirects to
   `release-assets.githubusercontent.com`) negotiates `X25519MLKEM768` with the guest's curl.
+  Corrected 2026-12-07: only the file host does; `github.com` itself answers `X25519` (see
+  the revisit below).
 - **Settings cannot turn TLS off.** The settings ingest (ADR-0015) refuses `sslEnabled`,
   `useIgniteSslContextFactory`, `sslContextFactory` and `sslClientAuth` as "set by the
   template" (`crates/quartier-render/src/ingest.rs`).
@@ -106,7 +108,7 @@ also adds a post-quantum task to each roadmap that introduces cryptography.
 | Where | Today | What would close it |
 | --- | --- | --- |
 | Ignite's discovery (47500) and communication (47100) ports | Plaintext, but bound to `127.0.0.1`: in the single-node template their traffic never leaves the VM. The thin client port (10800) is no longer here: TLS 1.3 with `X25519MLKEM768` first since `2.17.0-2` (ADR-0016) | Roadmap 16, before either port leaves the VM: TLS on both, on the same JSSE (JDK 27) stack, hybrid group first; with roadmap 09's mTLS |
-| The Temurin JRE download (Adoptium's GitHub releases) | The host negotiates `X25519MLKEM768`; the tarball is pinned by SHA-512 in the template. Adoptium's own signatures on it are classical and quartier does not check them (the template's digest is the check) | Roadmap 08's images, which download nothing at boot; Adoptium signing with ML-DSA, if quartier ever verifies the publisher's signature |
+| The Temurin JRE download (Adoptium's GitHub releases) | The file host (`release-assets.githubusercontent.com`) negotiates `X25519MLKEM768`; the redirect from `github.com` is classical (`X25519`) and carries only the public URL. The tarball is pinned by SHA-512 in the template. Adoptium's own signatures on it are classical and quartier does not check them (the template's digest is the check) | Roadmap 08's images, which download nothing at boot; Adoptium signing with ML-DSA, if quartier ever verifies the publisher's signature |
 | The Ignite thin client's self-signed certificate (`ignite-tls`, ADR-0016) | Classical: EC P-256, `SHA256withECDSA`. It authenticates nothing today: no client is given it to verify (R-10) | JSSE gaining ML-DSA TLS signature schemes; roadmap 09 replaces it with a verifiable identity, whose algorithm is recorded here |
 | The Ignite distribution from `archive.apache.org` | The client offers `X25519MLKEM768` first; the host answers only classically. The file is public and pinned by SHA-512, so nothing confidential crosses and its integrity holds under quantum search | The host gaining ML-KEM, or roadmap 08's images, which download nothing at boot |
 | Debian packages at first boot (apt) | Plain `http` from Debian 13's default sources (apt's https offers `X25519MLKEM768` first, and `deb.debian.org` accepts it). Packages are public; integrity is the archive's OpenPGP signature (next line). The JVM no longer comes from Debian (the `openjdk` package is not installed since `2.17.0-2`); apt installs only `unzip`, `curl` and `ca-certificates` for the Ignite template | Roadmap 08's images; https sources only if a template ever installs from a private repository |
@@ -139,6 +141,28 @@ also adds a post-quantum task to each roadmap that introduces cryptography.
 Standing practice, not an open task: revisit the inventory on every release (and on every
 JRE or Ignite bump of the template), and move each line as its tool gains post-quantum
 support.
+
+### Revisited 2026-12-07, for v0.1.0
+
+Each host was asked from an OpenSSL 3.5 client with `-groups X25519MLKEM768` alone, then
+with its default groups:
+
+- `deb.debian.org`, `release-assets.githubusercontent.com` and `dlcdn.apache.org`:
+  `X25519MLKEM768`.
+- `archive.apache.org`: classical only (`X25519`), as before.
+- `github.com`: classical only (`X25519`) on every address tried. The 2026-12-06 note above
+  credited it with `X25519MLKEM768`; only the host it redirects to has it. The redirect
+  request carries the public release URL and nothing else, and the tarball is pinned by
+  SHA-512, so nothing confidential crosses classically. The inventory row now says so.
+- Sigstore (R-13): Fulcio and Rekor can restrict their signing algorithms and ML-DSA has
+  been prototyped, but Cosign's keyless signatures and Fulcio's certificates are still
+  ECDSA. No move.
+- Git commit signing (R-14): post-quantum OpenPGP is standardized, GitHub does not verify it.
+  No move.
+- Debian's archive signatures (R-12): still classical OpenPGP. No move.
+- JSSE (the Ignite certificate, R-15): JDK 27 has no ML-DSA TLS signature scheme. No move.
+
+No line leaves the inventory at v0.1.0.
 
 ## Dependencies
 

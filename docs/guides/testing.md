@@ -24,17 +24,16 @@ cluster address, hostname or credential in a tracked file.
 - **Unit tests** sit beside the code. The controller's decisions are pure functions in
   `crates/quartier-controller/src/decide.rs` (which reason an instance gets, whether a VM is
   replaced, what to do with the state banlieue reports, the status that follows) and the
-  objects it writes are built in `objects.rs`, all tested without a cluster. The readiness probe (`probe.rs`,
-  [ADR-0017](../adr/0017-a-readiness-probe-that-speaks-the-workloads-protocol.md)) is tested against local servers: a TCP listener, and
-  fake Ignite nodes over rustls that serve, refuse the handshake, answer with an inactive
-  cluster, offer only classical groups, speak plaintext, answer too much or not at all.
+  objects it writes are built in `objects.rs`, all tested without a cluster. The readiness
+  probe (`probe.rs`) is tested against local servers: a TCP listener, and fake Ignite nodes
+  over rustls that serve, refuse the handshake, answer with an inactive cluster, offer only
+  classical groups, speak plaintext, answer too much or not at all.
 - **Post-quantum TLS.** `crates/quartier-controller/tests/post_quantum.rs` pins the rustls
   provider the controller installs: `X25519MLKEM768` is the first key-exchange group it
   offers (`.claude/rules/post-quantum.md`, roadmap 18), and `src/tls.rs` tests the startup
   check that reports the group the API server chose, against loopback servers offering the
-  hybrid group, only X25519, and an untrusted certificate
-  ([ADR-0014](../adr/0014-post-quantum-cryptography.md)).
-- **Ignite's TLS and Java** ([ADR-0016](../adr/0016-tls-with-a-post-quantum-key-exchange-on-ignites-thin-client-port.md)).
+  hybrid group, only X25519, and an untrusted certificate.
+- **Ignite's TLS and Java.**
   `crates/quartier-render/src/ignite.rs` tests that a template without a `java` artifact, or
   with one that is not a Temurin JRE 27 or later, is refused; that the JRE is digest-checked
   and unpacked into `/opt/ignite/jre` and no Java package remains; that the node runs on it
@@ -60,7 +59,7 @@ cluster address, hostname or credential in a tracked file.
   implicit types (`cloud_config.rs`); argv words and environment values through systemd's
   quoting, with no live escape, specifier or variable (`unit.rs`); any cluster name the renderer
   accepts through the Spring XML and attribute normalization (`ignite.rs`). The settings ingest
-  (`ingest.rs`, [ADR-0015](../adr/0015-settings-file-ingest.md)): any set of the values a file can
+  (`ingest.rs`): any set of the values a file can
   carry, written as a customer would, comes back exactly; arbitrary bytes never panic it; every
   refusal class (doctype, entity, processing instruction, CDATA, text, an unknown or
   template-owned property, a foreign bean class, a duplicate, a Spring opener, size, depth,
@@ -89,8 +88,7 @@ never the value, or parses the rendered output and asserts that nothing changed 
 value fills, and that the raw value appears nowhere in the user-data (it travels base64 inside
 its file).
 
-It is the regression suite for every later template
-([ADR-0008](../adr/0008-security-core-in-pure-crates.md)). A new class of trick found anywhere
+It is the regression suite for every later template. A new class of trick found anywhere
 (a review, a fuzz crash, an advisory in a serializer) is added here first, then fixed.
 
 ## Fuzzing: `make fuzz`
@@ -130,13 +128,12 @@ before any VM boots. CI runs it in the `generated` job of `e2e.yaml`.
 
 The unit and golden tests prove what the renderer writes; they cannot prove that the JVM then
 negotiates what the configuration asks for. `make ignite-tls-check` (`dev/ignite/tls-check.sh`)
-does, without a hypervisor
-([ADR-0016](../adr/0016-tls-with-a-post-quantum-key-exchange-on-ignites-thin-client-port.md)).
-It renders the example template with the example instance using the repository's own CLI,
-byte for byte what the controller would put in the user-data Secret, and boots it with real
-cloud-init and systemd as PID 1 in a rootless podman container (`dev/ignite/Containerfile`,
-Debian 13). First boot downloads and checks the Ignite distribution and the Temurin JRE, makes
-the certificate and starts the node. The script then checks, printing PASS or FAIL for each:
+does, without a hypervisor. It renders the example template with the example instance using the
+repository's own CLI, byte for byte what the controller would put in the user-data Secret, and
+boots it with real cloud-init and systemd as PID 1 in a rootless podman container
+(`dev/ignite/Containerfile`, Debian 13). First boot downloads and checks the Ignite
+distribution and the Temurin JRE, makes the certificate and starts the node. The script then
+checks, printing PASS or FAIL for each:
 
 1. `ignite.service` is active, `ignite-activate` succeeded, and `control.sh --state` over
    TLS 1.3 reports the cluster `ACTIVE`;
@@ -144,7 +141,7 @@ the certificate and starts the node. The script then checks, printing PASS or FA
    group and with OpenSSL's default list;
 3. a plaintext client gets no thin-client handshake;
 4. TLS 1.2 is refused;
-5. the controller's own readiness probe ([ADR-0017](../adr/0017-a-readiness-probe-that-speaks-the-workloads-protocol.md)), run as the ignored test
+5. the controller's own readiness probe, run as the ignored test
    `crates/quartier-controller/tests/ignite_probe_live.rs` copied into the container and
    run against the port on loopback, sees the node serving, not serving once `control.sh` deactivates the cluster,
    and serving again once it is reactivated.
@@ -169,9 +166,9 @@ failure, the cluster deleted after).
 | Target | Suite |
 | --- | --- |
 | `make kind-e2e-reconcile` | `dev/kind/e2e-reconcile.sh`: `dev/examples/empty-appinstance.yaml` (a template that does not exist) reports `TemplateNotFound`; before the template's admission policy is installed, the example and `dev/examples/appinstance-invalid-values.yaml` (`heapMiB` above its maximum) report `AdmissionPolicyMissing` with nothing built; once it is, the invalid instance, stored before the policy existed, reports `ValuesInvalid` (the controller validates again whatever admission did), with no VM or user-data Secret and the refused value absent from status; the Ignite example reports `Provisioning` with the user-data Secret, the reader Role and RoleBinding for banlieue's controller and the `VirtualMachine`, all owned by the instance, the VM referencing the Secret and carrying the status's digest; deleting the instance garbage-collects all four. Each at the instance's generation, never `Ready` |
-| `make kind-e2e-settings` | `dev/kind/e2e-settings.sh` ([ADR-0015](../adr/0015-settings-file-ingest.md)): `examples/apache-ignite/appinstance-settings.yaml`, an instance whose settings are Ignite XML in a labelled ConfigMap, is built with exactly the user-data the CLI renders for the same file (`quartier instance from-settings`, then `template render`); removing the label gives `SettingsNotFound`; an edit to the labelled ConfigMap re-renders it; a file with a Spring expression gives `SettingsInvalid` without the expression in status |
-| `make kind-e2e-post-quantum` | `dev/kind/e2e-post-quantum.sh` ([ADR-0014](../adr/0014-post-quantum-cryptography.md)): the controller's startup line reports that the kind API server negotiated `X25519MLKEM768`, logged at `info`; a classical group or no line fails the suite |
-| `make kind-e2e-admission` | `dev/kind/e2e-admission.sh` (ADR-0012): with `examples/apache-ignite/admission-policy.yaml` installed, the policy type-checks against the `AppInstance` schema without a warning; every case in `dev/examples/apache-ignite-invalid-values.json` is refused on create with the denial the case names and without its value echoed (the same cases the validator refuses in `crates/quartier-cli`'s unit tests); an update to an invalid value is refused; the example is admitted; a `templateRef.name` that is no object name is refused by the CRD schema; and the largest valid instance of `dev/examples/cel-cost-bound.yaml`, a template at the CEL cost bound, is admitted (ADR-0013) |
+| `make kind-e2e-settings` | `dev/kind/e2e-settings.sh`: `examples/apache-ignite/appinstance-settings.yaml`, an instance whose settings are Ignite XML in a labelled ConfigMap, is built with exactly the user-data the CLI renders for the same file (`quartier instance from-settings`, then `template render`); removing the label gives `SettingsNotFound`; an edit to the labelled ConfigMap re-renders it; a file with a Spring expression gives `SettingsInvalid` without the expression in status |
+| `make kind-e2e-post-quantum` | `dev/kind/e2e-post-quantum.sh`: the controller's startup line reports that the kind API server negotiated `X25519MLKEM768`, logged at `info`; a classical group or no line fails the suite |
+| `make kind-e2e-admission` | `dev/kind/e2e-admission.sh`: with `examples/apache-ignite/admission-policy.yaml` installed, the policy type-checks against the `AppInstance` schema without a warning; every case in `dev/examples/apache-ignite-invalid-values.json` is refused on create with the denial the case names and without its value echoed (the same cases the validator refuses in `crates/quartier-cli`'s unit tests); an update to an invalid value is refused; the example is admitted; a `templateRef.name` that is no object name is refused by the CRD schema; and the largest valid instance of `dev/examples/cel-cost-bound.yaml`, a template at the CEL cost bound, is admitted |
 
 kind runs no banlieue controller and no hypervisor, so no VM boots here: this tier proves
 everything up to the `VirtualMachine` object and nothing past it, and the admission policy on a
@@ -204,14 +201,14 @@ The first run for roadmap 03 passed on 2026-11-30: the Ignite example reached `S
 about three minutes after its VM was scheduled, a thin client in a pod wrote and read a key
 on an `ACTIVE` cluster, and a changed value replaced the VM, which served again. The run
 found two things now fixed or recorded: deleting an instance must keep banlieue's read grant
-until the VM is gone (ADR-0011), and on a bridged network banlieue's Cloud Hypervisor
+until the VM is gone, and on a bridged network banlieue's Cloud Hypervisor
 provider may not learn the guest's address until the host has talked to it (roadmap 07),
 so an instance can wait at `WaitingForAddress`. From roadmap 04 the same
 run includes a forced rebuild with the data intact.
 
-The run for ADR-0012 passed on 2026-11-30: the example instance, applied before its
+The run for the admission policy passed on 2026-11-30: the example instance, applied before its
 template's admission policy, stayed `AdmissionPolicyMissing` with nothing built; once the
-policy was applied it reached `Serving` in four and a half minutes (the
-`WaitingForAddress` gap above included), a thin client in a pod found the cluster `ACTIVE`
-and wrote and read a key, the API server refused an invalid instance and an update to a
-locked value, and deleting the instance removed everything it had built.
+policy was applied it reached `Serving` in four and a half minutes (the `WaitingForAddress` gap
+above included), a thin client in a pod found the cluster `ACTIVE` and wrote and read a key,
+the API server refused an invalid instance and an update to a locked value, and deleting the
+instance removed everything it had built.

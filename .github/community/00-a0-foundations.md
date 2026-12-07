@@ -36,14 +36,16 @@ with cargo-deny and clippy.
 - [x] kind tier: `make kind-e2e` brings up a cluster, applies the CRDs and the
       controller, applies an empty AppInstance and observes the condition
 - [x] CI: `build.yaml` (license headers, signed commits, fmt, clippy, test, cargo-audit,
-      cargo-deny, dist, image, attest, release assets), `e2e.yaml`, `calm.yaml`,
-      `codeql.yaml`, `sast.yaml`, `scorecard.yaml`, `docs.yaml`, Dependabot with cooldowns
+      cargo-deny, dist, image, attest, a Grype container scan since v0.1.0, release assets),
+      `e2e.yaml`, `calm.yaml`, `codeql.yaml`, `sast.yaml`, `scorecard.yaml`, `docs.yaml`,
+      Dependabot with cooldowns
 - [x] `deny.toml` allow-list: Apache-2.0, MIT, BSD and other permissive or
       foundation-governed licenses; GPL, AGPL and BUSL denied
 - [x] CALM model of the controller, banlieue and the Kubernetes API; diagrams committed
 - [x] Threat model seeded (`docs/security/threat-model.md`) with the boundaries in
       `.claude/rules/threat-modeling.md`
-- [ ] First green CI run on `main` (follows the first push of this tree)
+- [x] First green CI run on `main` (follows the first push of this tree; every run on `main`
+      since has passed or been cancelled by a newer one)
 
 ## Dependencies
 

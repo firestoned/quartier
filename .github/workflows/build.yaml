@@ -9,9 +9,12 @@
 #
 # Mirrors mediatore's build.yaml at quartier's scale, without its VM image jobs: quartier ships
 # one container image. The per-template VM images are roadmap 08 (B2), built by their own
-# pipeline. Deliberately not ported yet: the grype/VEX triage loop and the SLSA generator
-# (they depend on banlieue-vex tooling); revisit at the first release. All logic lives in
-# Makefile targets (.claude/rules/github-workflows.md); jobs only install tools and call make.
+# pipeline. Every published image is scanned by Grype (`make grype`): every finding to Code
+# Scanning, and a release waits on the gate. Settled at v0.1.0: no VEX triage loop (a finding
+# the gate stops is fixed, not suppressed, and banlieue's VEX tooling stays there), and no
+# separate SLSA generator (the image and every release file carry GitHub's signed build
+# provenance, from the attest jobs). All logic lives in Makefile targets
+# (.claude/rules/github-workflows.md); jobs only install tools and call make.
 #
 # NOTE: no `paths:` filter: a required check that never triggers blocks the PR
 # forever (banlieue roadmap 16 #1). This repo is small enough to always build.
@@ -531,6 +534,36 @@ jobs:
           push-to-registry: true
 
   # ───────────────────────────────────────────────────────────────────────────
+  # Container scan: Grype over the pushed image, by digest. Every finding goes to Code
+  # Scanning; a finding with a known fix at or above GRYPE_FAIL_ON (high) fails the job,
+  # and the release assets wait on it.
+  # ───────────────────────────────────────────────────────────────────────────
+  grype:
+    name: 🔭 Container Scan
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    needs: [docker]
+    permissions:
+      contents: read
+      security-events: write # the SARIF to Code Scanning
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Scan and gate the controller image
+        env:
+          IMAGE_REF: ghcr.io/${{ github.repository }}@${{ needs.docker.outputs.digest }}
+          GRYPE_SARIF: grype-${{ github.event_name }}.sarif
+        run: make grype
+
+      - name: Upload SARIF to Code Scanning
+        if: always() && hashFiles('grype-*.sarif') != ''
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: grype-${{ github.event_name }}.sarif
+          category: grype-${{ github.event_name }}
+
+  # ───────────────────────────────────────────────────────────────────────────
   # Release assets: what the release page carries beside the image, gathered by
   # `make release-assets` (the binaries, their SBOMs, the install manifest pinned to
   # the image digest, checksums) and attested file by file (`gh attestation verify
@@ -540,7 +573,7 @@ jobs:
     name: 🚀 Release Assets
     if: github.event_name == 'release'
     runs-on: ubuntu-latest
-    needs: [dist, dist-darwin, docker, attest]
+    needs: [dist, dist-darwin, docker, attest, grype]
     permissions:
       contents: write # upload the assets to the release
       id-token: write # keyless attestation of the files

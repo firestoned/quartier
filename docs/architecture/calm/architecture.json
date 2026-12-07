@@ -654,7 +654,7 @@
         {
           "sequence-number": 12,
           "relationship-unique-id": "rel-controller-vm-probe",
-          "description": "The controller probes the first service port until it serves (ProbeFailing until then): for Ignite, an active cluster over TLS 1.3 with X25519MLKEM768 (ADR-0017)."
+          "description": "The controller probes the first service port until it serves (ProbeFailing until then): for Ignite, an active cluster over TLS 1.3 with X25519MLKEM768."
         },
         {
           "sequence-number": 13,

@@ -7,7 +7,7 @@
 .PHONY: all help fmt fmt-check lint test deny audit check ci-preempt sbom crds policies cloud-init-schema fuzz build dist dist-darwin \
         dist-chmod image manifests release-assets release-assets-test set-version set-version-test \
         kind-install kind-create kind-delete kind-down kind-image kind-banlieue-crds kind-deploy kind-up kind-e2e kind-e2e-reconcile kind-e2e-admission kind-e2e-post-quantum kind-e2e-settings \
-        kind-e2e-ci kind-e2e-logs ignite-tls-check calm-validate calm-diagrams docs docs-serve docs-clean clean
+        kind-e2e-ci kind-e2e-logs ignite-tls-check grype grype-install calm-validate calm-diagrams docs docs-serve docs-clean clean
 
 # kind: a throwaway cluster for the live tier (docs/guides/testing.md).
 KIND_VERSION       ?= 0.33.0
@@ -44,6 +44,18 @@ BUILD_HOST_PATH    ?= $$HOME/.cargo/bin
 # cargo-cyclonedx, what `make sbom` installs when the host has none.
 CARGO_CYCLONEDX_VERSION ?= 0.5.9
 CARGO_FUZZ_VERSION ?= 0.13.2
+
+# Grype: the container scan of the published image (`make grype`). Installed into
+# GRYPE_DIR, checksum-verified, when no grype of this version is on PATH.
+GRYPE_VERSION      ?= 0.122.1
+GRYPE_DIR          := .grype
+# A finding Grype knows a fix for, at or above this severity, fails the scan.
+GRYPE_FAIL_ON      ?= high
+GRYPE_SARIF        ?= grype.sarif
+# The image to scan, by digest: ghcr.io/firestoned/quartier@sha256:<digest>.
+IMAGE_REF          ?=
+# The image is built for linux/amd64 alone; said explicitly so a scan from another host works.
+GRYPE_PLATFORM     ?= linux/amd64
 
 # Release assets.
 RELEASE_DIR           ?= release
@@ -238,6 +250,37 @@ set-version-test: ## Prove set-version changes the workspace version, and only i
 	  ( cd "$$tmp" && cargo metadata --format-version 1 >/dev/null 2>"$$tmp/metadata.err" ) || \
 	    { cat "$$tmp/metadata.err"; echo "the workspace does not resolve at a new version"; exit 1; }; \
 	  echo "set-version-test: ok"
+
+# ----- Container scan ----------------------------------------------------------
+
+grype-install: ## Install the pinned grype into $(GRYPE_DIR), checksum-verified, unless that version is on PATH
+	@if command -v grype >/dev/null 2>&1 && grype version 2>/dev/null | grep -q "^Version: *$(GRYPE_VERSION)$$"; then \
+		echo "✓ grype $(GRYPE_VERSION) present"; \
+	elif [ -x "$(GRYPE_DIR)/grype" ] && "$(GRYPE_DIR)/grype" version 2>/dev/null | grep -q "^Version: *$(GRYPE_VERSION)$$"; then \
+		echo "✓ grype $(GRYPE_VERSION) in $(GRYPE_DIR)"; \
+	else \
+		OS=$$(uname -s | tr '[:upper:]' '[:lower:]'); ARCH=$$(uname -m); \
+		case "$$ARCH" in x86_64) ARCH=amd64 ;; aarch64|arm64) ARCH=arm64 ;; esac; \
+		TGZ="grype_$(GRYPE_VERSION)_$${OS}_$${ARCH}.tar.gz"; URL="https://github.com/anchore/grype/releases/download/v$(GRYPE_VERSION)"; \
+		TMP=$$(mktemp -d); \
+		curl -fsSLo "$$TMP/$$TGZ" "$$URL/$$TGZ" && curl -fsSLo "$$TMP/sums.txt" "$$URL/grype_$(GRYPE_VERSION)_checksums.txt" || { rm -rf "$$TMP"; exit 1; }; \
+		EXPECTED=$$(awk -v f="$$TGZ" '$$2 == f {print $$1}' "$$TMP/sums.txt"); \
+		if command -v sha256sum >/dev/null 2>&1; then ACTUAL=$$(sha256sum "$$TMP/$$TGZ" | awk '{print $$1}'); else ACTUAL=$$(shasum -a 256 "$$TMP/$$TGZ" | awk '{print $$1}'); fi; \
+		[ -n "$$EXPECTED" ] && [ "$$EXPECTED" = "$$ACTUAL" ] || { echo "ERROR: grype checksum mismatch"; rm -rf "$$TMP"; exit 1; }; \
+		mkdir -p "$(GRYPE_DIR)" && tar -xzf "$$TMP/$$TGZ" -C "$(GRYPE_DIR)" grype; \
+		rm -rf "$$TMP"; echo "✓ grype $(GRYPE_VERSION) installed in $(GRYPE_DIR)"; \
+	fi
+
+# Two passes over one database: every finding to GRYPE_SARIF (Code Scanning), then the gate,
+# which fails on a finding with a known fix at or above GRYPE_FAIL_ON. No VEX: a finding the
+# gate stops is fixed (a base or dependency bump), not suppressed.
+grype: grype-install ## Scan IMAGE_REF: every finding to GRYPE_SARIF, fail on a fixed one at or above GRYPE_FAIL_ON
+	@test -n "$(IMAGE_REF)" || { echo "Set IMAGE_REF=ghcr.io/firestoned/quartier@sha256:<digest>"; exit 1; }
+	@G=grype; command -v grype >/dev/null 2>&1 && grype version 2>/dev/null | grep -q "^Version: *$(GRYPE_VERSION)$$" || G="$(GRYPE_DIR)/grype"; \
+	echo "── Report: every finding -> $(GRYPE_SARIF) ──"; \
+	"$$G" "$(IMAGE_REF)" --platform "$(GRYPE_PLATFORM)" --output sarif --file "$(GRYPE_SARIF)" && \
+	echo "── Gate: fixed findings at or above $(GRYPE_FAIL_ON) ──" && \
+	"$$G" "$(IMAGE_REF)" --platform "$(GRYPE_PLATFORM)" --only-fixed --fail-on "$(GRYPE_FAIL_ON)" --output table
 
 # ----- kind (the live tier) ----------------------------------------------------
 

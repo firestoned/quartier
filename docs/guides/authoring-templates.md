@@ -3,11 +3,10 @@
 
 # Authoring templates
 
-A template is trusted platform code
-([ADR-0003](../adr/0003-trusted-template-untrusted-instance-closed-vocabulary.md)): every
-parameter it declares is a door a customer can push on, so declare as few as the application
-needs, bound every one, and lock what the customer should see but not change. The format is
-described field by field in [Templates and instances](../design/templates.md).
+A template is trusted platform code: every parameter it declares is a door a customer can push
+on, so declare as few as the application needs, bound every one, and lock what the customer
+should see but not change. The format is described field by field in
+[Templates and instances](../design/templates.md).
 
 ## The layout
 
@@ -45,17 +44,15 @@ and render it with the `appinstance.yaml` beside it, so keep both names.
   `maxItems` in a list). The template check refuses a parameter whose check could cost more than
   half the API server's per-expression limit (`ExpressionTooCostly`), a template whose whole
   policy could cost more than half its budget (`PolicyTooCostly`), and a policy too long for
-  `kubectl apply` (`PolicyTooLarge`), so `lint` tells you before anything is installed
-  ([ADR-0013](../adr/0013-the-parameter-vocabulary-and-its-cost-bound.md)). As a guide, a
-  1 KiB pattern allows a `String` of about 19 KiB, a 64-byte one about 270 KiB.
+  `kubectl apply` (`PolicyTooLarge`), so `lint` tells you before anything is installed.
+  As a guide, a 1 KiB pattern allows a `String` of about 19 KiB, a 64-byte one about 270 KiB.
 
 What a parameter becomes on the VM is decided by the workload builder in `quartier-render`, not by
-the template: there is no string template to write
-([ADR-0004](../adr/0004-no-string-template-engine.md)).
+the template: there is no string template to write.
 
 ## Pinning what the VM downloads
 
-Until per-template images exist ([ADR-0009](../adr/0009-interim-first-boot-install.md)), list
+Until per-template images exist, list
 the distribution packages the workload needs and every artifact with an `https://` URL and the
 SHA-512 its publisher states. Verify the digest yourself from a second source before committing
 it. A new upstream release is a new template version with a new pin.
@@ -103,9 +100,9 @@ make policies   # regenerates every examples/*/admission-policy.yaml
 ```
 
 `policy` prints the `ValidatingAdmissionPolicy` and binding `quartier-template-<name>` that
-enforce the template's parameters on the API server, in CEL, before an `AppInstance` is stored
-(ADR-0012). It is generated from the same parameter list the validator reads, refuses with a
-fixed message naming the parameter and rule (never the value), and fails closed. Both objects
+enforce the template's parameters on the API server, in CEL, before an `AppInstance` is stored.
+It is generated from the same parameter list the validator reads, refuses with a fixed message
+naming the parameter and rule (never the value), and fails closed. Both objects
 carry `quartier.io/policy-digest`; the controller generates the same pair itself and builds
 nothing for the template's instances until the installed one carries the same digest
 (`AdmissionPolicyMissing`, `AdmissionPolicyStale`). So a new template version means a new
