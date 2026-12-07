@@ -10,12 +10,16 @@
 #      `control.sh --state` over TLS 1.3 reports the cluster ACTIVE;
 #   2. the thin-client port (10800) negotiates X25519MLKEM768, forced and by default;
 #   3. a plaintext client gets no thin-client handshake;
-#   4. TLS 1.2 is refused.
+#   4. TLS 1.2 is refused;
+#   5. the controller's own readiness probe (ADR-0017) passes against the active node,
+#      reports it not serving once the cluster is deactivated, and passes again once it is
+#      reactivated (a cargo test, crates/quartier-controller/tests/ignite_probe_live.rs).
 # Prints PASS/FAIL per check and exits non-zero on any FAIL. It never prints the user-data,
 # the values or the node's logs.
 #
 # Usage: [QUARTIER_CLI=target/debug/quartier] [CONTAINER_CLI=podman] [IGNITE_CHECK_KEEP=1]
-#        [IGNITE_CHECK_TIMEOUT=1200] [IGNITE_TLS_PASSWORD=...] dev/ignite/tls-check.sh
+#        [IGNITE_CHECK_TIMEOUT=2400] [IGNITE_TLS_PASSWORD=...] [CARGO=cargo]
+#        dev/ignite/tls-check.sh
 # IGNITE_CHECK_KEEP=1 leaves the container running for inspection (podman exec -it <name> bash).
 set -euo pipefail
 
@@ -27,7 +31,7 @@ template="examples/apache-ignite/apptemplate.yaml"
 instance="examples/apache-ignite/appinstance.yaml"
 image="localhost/quartier-ignite-check:dev"
 name="quartier-ignite-check-$$"
-timeout_s="${IGNITE_CHECK_TIMEOUT:-1200}"
+timeout_s="${IGNITE_CHECK_TIMEOUT:-2400}"
 port=10800
 keystore=/var/lib/ignite/tls/node.p12
 tmp=$(mktemp -d)
@@ -209,6 +213,50 @@ elif [ "$tls13_ok" = 1 ]; then
   pass "TLS 1.2 refused while TLS 1.3 is served"
 else
   fail "TLS 1.2 not negotiated, but TLS 1.3 is not served either"
+fi
+
+# ----- 5. The controller's readiness probe ------------------------------------------------
+# The controller's code, as the ignored test binary, copied into the container (the build
+# host and the container are both Debian 13) and run against the port on loopback: a rootless
+# container has no address the host can reach.
+cargo_cli="${CARGO:-cargo}"
+probe_bin=$("$cargo_cli" test -q --no-run -p quartier-controller --test ignite_probe_live \
+  --message-format=json 2>/dev/null | grep -Eo '"executable":"[^"]*ignite_probe_live[^"]*"' |
+  cut -d'"' -f4 | tail -n1 || true)
+if [ -n "$probe_bin" ] && "$ccli" cp "$probe_bin" "$name:/tmp/quartier-probe-live" >/dev/null 2>&1; then
+  published="127.0.0.1:$port"
+else
+  published=""
+fi
+probe() {
+  x env QUARTIER_IGNITE_PROBE="$published" QUARTIER_IGNITE_PROBE_EXPECT="$1" \
+    /tmp/quartier-probe-live --ignored >/dev/null 2>&1
+}
+set_state() {
+  control --keystore-type PKCS12 --keystore "$keystore" --keystore-password "$password" \
+    --truststore-type PKCS12 --truststore "$keystore" --truststore-password "$password" \
+    --ssl-protocol TLSv1.3 --set-state "$1" --yes >/dev/null 2>&1
+}
+if [ -z "$published" ]; then
+  fail "no probe test binary in the container (cargo test --no-run -p quartier-controller --test ignite_probe_live)"
+elif [ "$tls_state_ok" != 1 ]; then
+  fail "the cluster is not ACTIVE over TLS: the probe has nothing to read"
+else
+  if probe serving; then
+    pass "the controller's probe: serving (active cluster, X25519MLKEM768)"
+  else
+    fail "the controller's probe does not see the active node as serving"
+  fi
+  if set_state INACTIVE && probe not-serving; then
+    pass "the controller's probe: not serving once the cluster is deactivated"
+  else
+    fail "the controller's probe does not report a deactivated cluster as not serving"
+  fi
+  if set_state ACTIVE && probe serving; then
+    pass "the controller's probe: serving again once the cluster is reactivated"
+  else
+    fail "the controller's probe does not see the reactivated cluster as serving"
+  fi
 fi
 
 echo "elapsed: $(elapsed)"

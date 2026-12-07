@@ -5,7 +5,7 @@
 
 **Status:** living document, never finished: it is walked in full after every implemented decision.  
 **Created:** 2026-11-30  
-**Last full pass:** 2026-12-06, against [ADR-0001](../adr/0001-record-architecture-decisions.md) to [ADR-0016](../adr/0016-tls-with-a-post-quantum-key-exchange-on-ignites-thin-client-port.md)  
+**Last full pass:** 2026-12-07, against [ADR-0001](../adr/0001-record-architecture-decisions.md) to [ADR-0017](../adr/0017-a-readiness-probe-that-speaks-the-workloads-protocol.md)  
 **Scope:** what is built, and the planned controls the ADRs commit to, each marked *planned* with its roadmap. A control is cited by file only when that file implements it today.  
 **History:** the record of each pass (what changed, what was proven) is in this file's git history.
 
@@ -54,13 +54,17 @@ so is the node's certificate (R-15). Ignite's discovery and communication ports 
 plaintext, bound to loopback (R-17). The JVM now comes from Adoptium rather than Debian, so
 Debian's security updates no longer cover it (R-16). The `2.17.0-2` template has booted in a
 container with real cloud-init and systemd (`make ignite-tls-check`, by hand) and on the lab
-hypervisor (2026-12-06), where a client in the cluster negotiated `X25519MLKEM768`.
+hypervisor (2026-12-06), where a client in the cluster negotiated `X25519MLKEM768`. The
+controller's readiness probe now speaks the workload's protocol ([ADR-0017](../adr/0017-a-readiness-probe-that-speaks-the-workloads-protocol.md)):
+for Ignite, TLS 1.3 offering only `X25519MLKEM768` and a request only an active cluster
+answers, so every reconcile also checks the port's key exchange. It does not verify the
+node's certificate either (TB-10, R-18).
 
 ## 2. Components
 
 | Component | Code / manifest | Runs where | Privilege |
 | --- | --- | --- | --- |
-| Controller | `crates/quartier-controller`, `deploy/base/deployment.yaml` | a pod in `quartier-system` (Pod Security `restricted`, `deploy/base/namespace.yaml`) | A ClusterRole (`deploy/base/rbac.yaml`): read `apptemplates` and `appinstances`, write `appinstances/status` and `appinstances/finalizers` (for `blockOwnerDeletion` only); get, list, watch, create, patch and delete on banlieue `virtualmachines`, on Secrets and on Roles and RoleBindings in every namespace; get, list and watch (never write) on `validatingadmissionpolicies` and their bindings ([ADR-0012](../adr/0012-admission-policy-installed-with-its-template.md)) and on ConfigMaps, its watch filtered to `quartier.io/settings=true` ([ADR-0015](../adr/0015-settings-file-ingest.md)); create Events. Opens TCP connections to VM addresses for the readiness probe |
+| Controller | `crates/quartier-controller`, `deploy/base/deployment.yaml` | a pod in `quartier-system` (Pod Security `restricted`, `deploy/base/namespace.yaml`) | A ClusterRole (`deploy/base/rbac.yaml`): read `apptemplates` and `appinstances`, write `appinstances/status` and `appinstances/finalizers` (for `blockOwnerDeletion` only); get, list, watch, create, patch and delete on banlieue `virtualmachines`, on Secrets and on Roles and RoleBindings in every namespace; get, list and watch (never write) on `validatingadmissionpolicies` and their bindings ([ADR-0012](../adr/0012-admission-policy-installed-with-its-template.md)) and on ConfigMaps, its watch filtered to `quartier.io/settings=true` ([ADR-0015](../adr/0015-settings-file-ingest.md)); create Events. Probes VM addresses for readiness, the way the workload's builder names: a TCP connect, or for Ignite a TLS 1.3 handshake offering only `X25519MLKEM768` and two thin-client messages ([ADR-0017](../adr/0017-a-readiness-probe-that-speaks-the-workloads-protocol.md), `crates/quartier-controller/src/probe.rs`) |
 | Validator | `crates/quartier-schema` | inside the controller and the CLI | None: pure, no I/O. Also generates each template's admission policy, its digest and its worst-case CEL cost (`admission.rs`) |
 | Renderer | `crates/quartier-render` | inside the controller and the CLI | None: pure, no I/O. Also the settings ingest (`ingest.rs`): a customer's settings file into parameter values. Renders the unpack step of each artifact (`unzip`, or `tar` for a gzip tarball, `Unpack` in `primitives.rs`) and, for Ignite, the `ignite-tls` first-boot oneshot that runs `keytool` as the `ignite` user (`ignite.rs`) |
 | banlieue client | `crates/quartier-banlieue` | inside the controller | The controller's ServiceAccount |
@@ -127,7 +131,7 @@ flowchart TB
   banlieue -- "(TB-3) user-data at first boot" --> vm
   vm -- "(TB-4) https, sha512 pins" --> mirror
   client -- "(TB-5) Ignite thin client,<br/>TLS 1.3, X25519MLKEM768 first,<br/>no authentication" --> vm
-  ctrl -- "TCP probe (connect only)" --> vm
+  ctrl -- "(TB-10) readiness probe,<br/>TLS 1.3, X25519MLKEM768 only" --> vm
   customer -. "(TB-6) SSH certificate" .-> vm
   ctrl -. "(TB-7) ssh/roles/quartier-*" .-> bao
   vm -. "(TB-9) telemetry" .-> gw
@@ -158,7 +162,7 @@ not built; the residue is in section 8 or with the roadmap named.
 | A refused value echoed into a condition, an event or a log, carrying hostile text to whoever reads it | I/T | No `Rule` variant carries a value (`crates/quartier-schema/src/rules.rs`); unknown keys that are not valid names print as a placeholder; tests assert no refusal echoes a corpus value (`crates/quartier-schema/src/values.rs`, `crates/quartier-render/src/lib.rs`); conditions and Events carry those messages only (`crates/quartier-controller/src/decide.rs`); `make kind-e2e-reconcile` checks the refused value is absent from status. The admission policy's messages are fixed strings naming the parameter and rule, never a `messageExpression` (`crates/quartier-schema/src/admission.rs`); `make kind-e2e-admission` checks no denial echoes the refused value. Values and user-data are never logged (`crates/quartier-controller/src/lib.rs`) |
 | A customer reads or edits another tenant's instance | I/T | Kubernetes RBAC on the namespace; `AppInstance` is namespaced, and everything the controller builds for it sits in the same namespace |
 | An instance names another tenant's ConfigMap as its settings, to read it through the controller | I | The controller reads the ConfigMap only in the instance's own namespace (`settings_file` in `crates/quartier-controller/src/lib.rs`), only when it carries `quartier.io/settings: "true"`, and never writes its content to status, an Event or a log; a refusal names a place in the file, not its content |
-| An instance reports `Ready` for a VM that was never built or does not serve | S | `Ready=True` only after banlieue reports the VM `Ready` with an address and a TCP connection to the first service port succeeds (`next_step` in `crates/quartier-controller/src/decide.rs`, `probe` in `lib.rs`). A TCP accept says the port is open, not that the application is healthy: an application-level probe is roadmap 15. The probe completes no TLS handshake, so it does not prove TLS works; but the node `Requires=` `ignite-tls` (`node_unit` in `crates/quartier-render/src/ignite.rs`), so without a keystore the port never opens, and the Spring XML has no plaintext listener to fall back to |
+| An instance reports `Ready` for a VM that was never built or does not serve | S | `Ready=True` only after banlieue reports the VM `Ready` with an address and the first service port passes the probe its builder names (`next_step` in `crates/quartier-controller/src/decide.rs`, `crates/quartier-controller/src/probe.rs`, [ADR-0017](../adr/0017-a-readiness-probe-that-speaks-the-workloads-protocol.md)). For Ignite that is a TLS 1.3 handshake offering only `X25519MLKEM768`, a thin-client handshake the node accepts, and `OP_CACHE_GET_NAMES` answered with status 0, which an inactive cluster does not give (tests in `probe.rs`; `make ignite-tls-check` against a real node, active, deactivated and reactivated). Something on the path could still answer it falsely: TB-10, R-18 |
 
 ### TB-2: controller ↔ Kubernetes API
 
@@ -214,6 +218,19 @@ not built; the residue is in section 8 or with the roadmap named.
 | Connection or TLS-handshake floods on the thin-client port | D | None in quartier: the machine class's network bounds who can reach the port (R-5), and Ignite's connector limits its own threads. A failed node restarts (`Restart=on-failure`, `crates/quartier-render/src/unit.rs`) |
 | Discovery (47500) and communication (47100) reached from off the VM | S/T/I | Both bind `127.0.0.1` (`localAddress`, and the static finder lists only `127.0.0.1:47500..47509`, in `crates/quartier-render/src/ignite.rs`), so for the single-node template they are not on this boundary. They stay plaintext on loopback, R-17 |
 | A client exploits the application into a guest shell | E | Ignite runs as the `ignite` system user with no login shell, under the unit hardening block (`crates/quartier-render/src/unit.rs`); root login and password SSH disabled in cloud-config; replacement on every change ([ADR-0005](../adr/0005-cattle-vms-rebuilt-at-least-weekly.md)); R-4 |
+
+### TB-10: controller → the VM, readiness probe
+
+The controller connects to every VM it builds, so this is where a hostile guest, or anything
+on the VM network, talks back to the controller ([ADR-0017](../adr/0017-a-readiness-probe-that-speaks-the-workloads-protocol.md)).
+
+| Threat | S/T/R/I/D/E | Control |
+| --- | --- | --- |
+| Something on the path, or a compromised guest, answers the probe so an instance is `Ready` early | S | Open for the certificate: the probe accepts the node's self-signed certificate unverified, since nothing can vouch for it until roadmap 09 (`AnyCertificate` in `crates/quartier-controller/src/probe.rs`); it does check the handshake's signature with that certificate's key. The cost is a premature `Ready` and a connection Secret pointing at a node that may not serve; the probe gives the impostor nothing (next row). R-18 |
+| The probe leaks something to the guest or the path | I | It sends constant bytes only: the TLS ClientHello (no SNI for an IP address), the thin-client handshake with no user name or password, and one request without arguments (`HANDSHAKE`, `OP_CACHE_GET_NAMES` in `probe.rs`). No customer data, no credential, no token |
+| A node that falls back to a classical key exchange, or to plaintext, is reported serving | S/I | The probe offers `X25519MLKEM768` and nothing else, over TLS 1.3 only (TLS 1.2 is not compiled into the workspace's rustls), and checks the negotiated group (`client_config` in `probe.rs`; tests `the_tls_offers_only_the_hybrid_group`, `a_classical_only_node_fails_the_tls_handshake`, `a_plaintext_node_fails_the_tls_handshake`) |
+| A hostile guest exhausts the controller with a huge or endless answer | D | Every message is refused unread above 64 KiB (`MAX_MESSAGE`), and one 5 second deadline covers the whole probe, connect included (`PROBE_TIMEOUT`); tests `an_oversized_answer_is_refused_unread`, `a_silent_node_times_out`. Each probe runs on tokio's bounded blocking pool |
+| A hostile guest writes into the instance's status, an Event or the controller's log | T/I | Nothing the guest sends is kept: a failure is one of six fixed `ProbeFailure` variants (`crates/quartier-controller/src/decide.rs`), and the message names only the address banlieue reported and the port |
 
 ### Inside the guest: accounts, locked files, the node's key
 
@@ -279,7 +296,7 @@ day it exists) ([ADR-0014](../adr/0014-post-quantum-cryptography.md), roadmap 18
 | VM → artifact hosts (TB-4) | TLS 1.2 or later from `curl` on OpenSSL 3.5, `X25519MLKEM768` first; the host decides | SHA-512 pin per artifact | Offered; `archive.apache.org` answers classically. Pins hold |
 | VM → Temurin JRE host (TB-4) | Same `curl`; `github.com` and the release-asset host it redirects to negotiate `X25519MLKEM768` (verified 2026-12-06) | SHA-512 pin in the template; Adoptium's GPG signature not verified (R-16) | Yes for the key exchange; pin holds |
 | VM → Debian mirror (TB-4) | None: `http` by default (apt's https offers `X25519MLKEM768` first) | OpenPGP signatures on the archive | No; nothing confidential crosses. Signatures classical, R-12 |
-| Controller → VM, readiness probe | None: a TCP connect, no data | None | Nothing to protect |
+| Controller → VM, readiness probe (TB-10) | For Ignite, TLS 1.3 with `X25519MLKEM768` only (rustls on `aws-lc-rs`, `crates/quartier-controller/src/probe.rs`); for a `Tcp` probe, a connect and no data | The handshake's signature is checked; the self-signed certificate is not (R-18) | Yes for Ignite, and nothing else is accepted; it carries no customer data either way |
 | Application client → VM, Ignite thin client (TB-5) | TLS 1.3 only, `X25519MLKEM768` first, then `x25519`, `secp256r1`, `secp384r1` as fallback (JSSE on the Temurin JRE 27, `-Djdk.tls.namedGroups`), proven by `make ignite-tls-check` | None in practice: a self-signed certificate no client can verify, and no client certificate (R-10) | Key exchange yes, when the client offers ML-KEM (OpenSSL 3.5 does by default); a classical-only client gets a classical group |
 | Ignite node certificate (TB-5) | n/a | Self-signed, EC P-256 key, `SHA256withECDSA`, 90 days, made in the guest by `keytool` (`tls_unit` in `crates/quartier-render/src/ignite.rs`) | No: JSSE has no ML-DSA TLS signature scheme. It authenticates nothing today, R-15 |
 | Ignite discovery and communication (inside the VM) | None: plaintext, bound to `127.0.0.1` | None | Nothing leaves the VM; R-17 |
@@ -358,6 +375,7 @@ day it exists) ([ADR-0014](../adr/0014-post-quantum-cryptography.md), roadmap 18
 | R-15 | The Ignite node's self-signed certificate is classical (EC P-256, `SHA256withECDSA`), a line in roadmap 18's inventory | Same reason, and JSSE in JDK 27 has no ML-DSA TLS signature scheme. The certificate authenticates nothing today (R-10), so nothing depends on it | JSSE gains ML-DSA (or hybrid) TLS signature schemes, or roadmap 09's SVIDs replace the certificate |
 | R-16 | The Ignite template's JVM is the Temurin JRE from Adoptium, outside Debian's archive: Debian's security updates do not cover it, a fix reaches VMs only through a new template version, quartier does not verify Adoptium's GPG signature (the SHA-512 pin was computed from a file whose SHA-256 matched Adoptium's published checksum), and Ignite 2.17 is not certified upstream on JDK 27 (proven only by the spike, `make ignite-tls-check` and the lab run, which every JRE or Ignite bump must repeat) | Debian 13's OpenJDK 21 and 25 have no ML-KEM, and the alternative, a TLS-terminating proxy, was rejected in ADR-0016; the pin, the reviewed template and the weekly rebuild bound the exposure | Roadmap 08's images (the JRE installed and verified at build time), Debian shipping a JDK 27 or later, or Ignite certifying JDK 27 |
 | R-17 | Ignite's discovery (47500) and communication (47100) ports are plaintext and unauthenticated, bound to `127.0.0.1`: any process on the VM (only root and `ignite` today) can join the node | One node per VM, so nothing crosses the network; no login accounts exist (TB-6) | Roadmap 16 (clustering), which must give them TLS on the same JSSE stack before either leaves the VM, or roadmap 10 adding login accounts |
+| R-18 | The readiness probe accepts the Ignite node's self-signed certificate unverified, so something on the VM network, or a compromised guest, can make an instance `Ready` before its node serves (TB-10, [ADR-0017](../adr/0017-a-readiness-probe-that-speaks-the-workloads-protocol.md)) | The probe sends nothing an impostor could use, and a premature `Ready` is an availability error the next client notices; the same certificate cannot be verified by customers either (R-10) | Roadmap 09, whose SVIDs give the node an identity the controller can verify |
 
 ## 9. Assumptions and out of scope
 

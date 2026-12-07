@@ -13,7 +13,7 @@ use kube::ResourceExt;
 use kube::runtime::reflector::ObjectRef;
 use quartier_api::{AppInstance, AppInstanceStatus, AppTemplate, Condition, MachineSpec};
 use quartier_banlieue::{Vm, VmRequest, VmState};
-use quartier_render::{RenderContext, Rendered, ServicePort};
+use quartier_render::{Probe, RenderContext, Rendered, ServicePort};
 use sha2::{Digest as _, Sha256};
 
 /// The condition every consumer reads.
@@ -45,8 +45,8 @@ pub const REASON_RENDER_FAILED: &str = "RenderFailed";
 pub const REASON_PROVISIONING: &str = "Provisioning";
 /// `Ready=False`: the VM is ready but reports no usable address.
 pub const REASON_WAITING_FOR_ADDRESS: &str = "WaitingForAddress";
-/// `Ready=False`: the VM has an address, and the workload's first port refuses a TCP
-/// connection from the controller.
+/// `Ready=False`: the VM has an address, and the workload's first port does not pass its
+/// probe ([`ProbeFailure`] says how far it got).
 pub const REASON_PROBE_FAILING: &str = "ProbeFailing";
 /// `Ready=True`: the workload accepts connections.
 pub const REASON_SERVING: &str = "Serving";
@@ -288,6 +288,8 @@ pub enum Step {
         address: String,
         /// The port to connect to.
         port: u16,
+        /// How.
+        probe: Probe,
     },
     /// Ready, with an address, and the workload declares no port to probe: serving.
     Serve {
@@ -308,6 +310,7 @@ pub fn next_step(state: &VmState, ports: &[ServicePort]) -> Step {
         Some(p) => Step::Probe {
             address,
             port: p.port,
+            probe: p.probe,
         },
         None => Step::Serve { address },
     }
@@ -408,6 +411,8 @@ pub enum Outcome {
         address: String,
         /// The probed port.
         port: u16,
+        /// How far the probe got.
+        failure: ProbeFailure,
     },
     /// See [`REASON_SERVING`].
     Serving {
@@ -496,9 +501,12 @@ impl Outcome {
             Self::WaitingForAddress { vm, .. } => {
                 format!("VirtualMachine {vm} is ready and reports no usable address")
             }
-            Self::ProbeFailing { address, port, .. } => {
-                format!("no TCP connection to {address} port {port} yet")
-            }
+            Self::ProbeFailing {
+                address,
+                port,
+                failure,
+                ..
+            } => format!("{address} port {port}: {failure}"),
             Self::Serving { address, .. } => format!("accepting connections at {address}"),
         }
     }
@@ -515,6 +523,30 @@ impl Outcome {
             _ => RESYNC,
         }
     }
+}
+
+/// Why a readiness probe failed, as far as it got. Never carries anything the guest sent:
+/// the guest is not trusted to write into the instance's status.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum ProbeFailure {
+    /// No TCP connection opened.
+    #[error("no TCP connection yet")]
+    Connect,
+    /// No TLS 1.3 handshake with `X25519MLKEM768` completed.
+    #[error("no TLS 1.3 handshake with X25519MLKEM768")]
+    Tls,
+    /// The workload refused the protocol handshake.
+    #[error("the protocol handshake was refused")]
+    HandshakeRefused,
+    /// The workload answered, but is not ready to serve (an Ignite cluster not active).
+    #[error("the workload answers but is not serving yet")]
+    NotServing,
+    /// The answer was not the workload's protocol, or was larger than any it sends.
+    #[error("an answer that is not the workload's protocol")]
+    Protocol,
+    /// Nothing answered within the probe's timeout.
+    #[error("no answer in time")]
+    Timeout,
 }
 
 /// The status an instance should carry for `outcome`.
@@ -724,6 +756,7 @@ mod tests {
         ServicePort {
             name: name.into(),
             port,
+            probe: quartier_render::Probe::Tcp,
         }
     }
 
@@ -1098,7 +1131,8 @@ mod tests {
             next_step(&state, &ports),
             Step::Probe {
                 address: "192.0.2.7".into(),
-                port: 10800
+                port: 10800,
+                probe: Probe::Tcp,
             }
         );
         assert_eq!(
@@ -1232,9 +1266,14 @@ mod tests {
             digest: "d1".into(),
             address: "192.0.2.7".into(),
             port: 10800,
+            failure: ProbeFailure::NotServing,
         };
         assert_eq!(probing.requeue(), PROGRESS);
         assert_eq!(probing.reason(), "ProbeFailing");
+        assert_eq!(
+            probing.message(),
+            "192.0.2.7 port 10800: the workload answers but is not serving yet"
+        );
         assert!(!probing.ready());
         assert!(!probing.refused());
     }

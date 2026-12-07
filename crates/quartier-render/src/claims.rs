@@ -258,6 +258,7 @@ mod tests {
             service_ports: vec![ServicePort {
                 name: "main".to_owned(),
                 port,
+                probe: crate::Probe::Tcp,
             }],
         }
     }

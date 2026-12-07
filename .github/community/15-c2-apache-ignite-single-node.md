@@ -49,8 +49,17 @@ Ignite exercises state; clustering follows in roadmap 16.
       TLS 1.3 found the cluster `ACTIVE` and wrote and read a key, and a plaintext client was
       refused
 - [ ] Data disk for the persistence directory, retained across a rebuild
-- [ ] Health probe that gates `Ready` (the node serves, not merely boots) (today a TCP
-      connection to the thin client port gates `Ready`)
+- [x] Health probe that gates `Ready` (the node serves, not merely boots): the controller's
+      `IgniteThinClient` probe, TLS 1.3 offering only `X25519MLKEM768`, a thin-client
+      handshake, and `OP_CACHE_GET_NAMES` answered with status 0, which an inactive cluster
+      does not give (ADR-0017). Proven 2026-12-07 against a real node in
+      `make ignite-tls-check`'s container (serving, not serving once deactivated, serving
+      once reactivated) and on the lab hypervisor: a deactivated `orders-cache` went to
+      `ProbeFailing` ("answers but is not serving yet") and back to `Serving` 15 s after
+      reactivation; a fresh instance held `ProbeFailing` for the 17 s between the port
+      opening and `ignite-activate`, where the TCP probe would have reported `Serving`, and
+      reached `Serving` 24m22s after apply (the Ignite download from `archive.apache.org`
+      ran at about 60 KB/s that day); a Python thin client then wrote and read a key
 - [x] Connection Secret (address, thin client port)
 - [x] Golden snapshots for the template version
 - [x] Lab hypervisor run: one node to `Ready`, data written and read by a thin client from a pod, 2026-11-30 (`2.17.0-1`)

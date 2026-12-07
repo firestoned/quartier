@@ -34,7 +34,9 @@ contract as it is.
    and creates a new one once the old is gone. Rolling and surge replacement, and the
    readiness gate that keeps the old VM serving, are roadmap 04.
 4. **Ready means serving:** `Ready=True` (`Serving`) only after the VM reports an address and
-   a TCP connection to the template's first port succeeds from the controller; then the
+   a TCP connection to the template's first port succeeds from the controller (since
+   [ADR-0017](0017-a-readiness-probe-that-speaks-the-workloads-protocol.md), the probe
+   the workload's builder names, for Ignite an active cluster over TLS 1.3); then the
    Secret `<instance>-connection` is written. Every other state is `Ready=False` with one of
    `TemplateNotFound`, `TemplateVersionMismatch`, `TemplateInvalid`, `ValuesInvalid`,
    `RenderFailed`, `Provisioning`, `WaitingForAddress`, `ProbeFailing`.

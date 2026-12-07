@@ -40,7 +40,7 @@ use crate::primitives::{
 };
 use crate::unit::{Restart, ServiceType, Unit};
 use crate::values::{self, Values};
-use crate::{Error, RenderContext, ServicePort};
+use crate::{Error, Probe, RenderContext, ServicePort};
 
 /// The template artifact the builder installs.
 pub const DISTRIBUTION: &str = "distribution";
@@ -705,6 +705,7 @@ pub(crate) fn build(
         service_ports: vec![ServicePort {
             name: "thin-client".to_owned(),
             port: cfg.thin_client_port,
+            probe: Probe::IgniteThinClient,
         }],
     })
 }
@@ -901,7 +902,8 @@ pub(crate) mod tests {
             w.service_ports,
             [ServicePort {
                 name: "thin-client".to_owned(),
-                port: 10800
+                port: 10800,
+                probe: Probe::IgniteThinClient,
             }]
         );
         insta::assert_snapshot!("ignite_unit", unit(&w, "ignite").to_unit_file().unwrap());

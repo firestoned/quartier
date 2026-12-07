@@ -27,8 +27,9 @@ read what it reports.
 - A banlieue `VMClass` and a cloud-init capable `VMImage` (Debian 13 for the Ignite example).
   The example template's `machine.className` (`ignite-small`) and `machine.imageName`
   (`debian-13-cloud`) are placeholders: set them to your cluster's names (step 2).
-- A VM network the controller's pod can reach: the readiness probe is a TCP connection from the
-  controller to the VM's address.
+- A VM network the controller's pod can reach: the readiness probe connects from the
+  controller to the VM's address (for Ignite, over TLS 1.3 to the thin client port,
+  [ADR-0017](../adr/0017-a-readiness-probe-that-speaks-the-workloads-protocol.md)).
 - Outbound https access from the VMs to the package mirror and the artifact hosts the template
   pins (for the Ignite example, `archive.apache.org` and GitHub, where Adoptium publishes the
   Temurin JRE), until per-template images exist

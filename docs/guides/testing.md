@@ -24,8 +24,10 @@ cluster address, hostname or credential in a tracked file.
 - **Unit tests** sit beside the code. The controller's decisions are pure functions in
   `crates/quartier-controller/src/decide.rs` (which reason an instance gets, whether a VM is
   replaced, what to do with the state banlieue reports, the status that follows) and the
-  objects it writes are built in `objects.rs`, all tested without a cluster; the TCP probe is
-  tested against a local listener.
+  objects it writes are built in `objects.rs`, all tested without a cluster. The readiness probe (`probe.rs`,
+  [ADR-0017](../adr/0017-a-readiness-probe-that-speaks-the-workloads-protocol.md)) is tested against local servers: a TCP listener, and
+  fake Ignite nodes over rustls that serve, refuse the handshake, answer with an inactive
+  cluster, offer only classical groups, speak plaintext, answer too much or not at all.
 - **Post-quantum TLS.** `crates/quartier-controller/tests/post_quantum.rs` pins the rustls
   provider the controller installs: `X25519MLKEM768` is the first key-exchange group it
   offers (`.claude/rules/post-quantum.md`, roadmap 18), and `src/tls.rs` tests the startup
@@ -141,7 +143,11 @@ the certificate and starts the node. The script then checks, printing PASS or FA
 2. the thin client port negotiates `X25519MLKEM768`, both when the client offers only that
    group and with OpenSSL's default list;
 3. a plaintext client gets no thin-client handshake;
-4. TLS 1.2 is refused.
+4. TLS 1.2 is refused;
+5. the controller's own readiness probe ([ADR-0017](../adr/0017-a-readiness-probe-that-speaks-the-workloads-protocol.md)), run as the ignored test
+   `crates/quartier-controller/tests/ignite_probe_live.rs` copied into the container and
+   run against the port on loopback, sees the node serving, not serving once `control.sh` deactivates the cluster,
+   and serving again once it is reactivated.
 
 It exits non-zero on any failure and never prints the user-data, the values or the node's
 logs. It needs podman (docker cannot boot systemd this way) and downloads about 210 MB (a
