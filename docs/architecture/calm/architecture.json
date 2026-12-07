@@ -26,7 +26,7 @@
       "unique-id": "service-quartier-controller",
       "node-type": "service",
       "name": "quartier controller",
-      "description": "crates/quartier-controller on the kube-rs runtime, deployed by deploy/base (roadmap 03). Per AppInstance: get the AppTemplate, check the pinned version, check_template, validate, render; server-side apply the owned Secret <instance>-userdata, the owned Role and RoleBinding <instance>-userdata-reader that let banlieue's controller ServiceAccount get only that Secret, and the owned banlieue VirtualMachine <instance> annotated with quartier.io/rendered-digest (deleted and recreated when the digest, class or image changes); TCP-probe the first service port; write the Secret <instance>-connection and report Ready=True, Serving. Decisions are pure functions (decide.rs); no finalizer, owner references garbage-collect everything.",
+      "description": "crates/quartier-controller on the kube-rs runtime, deployed by deploy/base (roadmap 03). Per AppInstance: get the AppTemplate, check the pinned version, check_template, validate, render; server-side apply the owned Secret <instance>-userdata, the owned Role and RoleBinding <instance>-userdata-reader that let banlieue's controller ServiceAccount get only that Secret, and the owned banlieue VirtualMachine <instance> annotated with quartier.io/rendered-digest (deleted and recreated when the digest, class or image changes); probe the first service port the way the workload's builder names (a TCP connect, or for Ignite a TLS 1.3 handshake offering only X25519MLKEM768, a thin-client handshake and a request only an active cluster answers, ADR-0017); write the Secret <instance>-connection and report Ready=True, Serving. Decisions are pure functions (decide.rs); no finalizer, owner references garbage-collect everything.",
       "metadata": {
         "status": "implemented"
       }
@@ -502,7 +502,7 @@
     },
     {
       "unique-id": "rel-controller-vm-probe",
-      "description": "A TCP connection to the workload's first service port, at the address banlieue reports, from the controller pod.",
+      "description": "The readiness probe, from the controller pod to the workload's first service port at the address banlieue reports, as the workload's builder names it (ADR-0017). For Ignite: TLS 1.3 offering only X25519MLKEM768 (rustls on aws-lc-rs), the node's self-signed certificate accepted unverified but the handshake signature checked, then a thin-client handshake and OP_CACHE_GET_NAMES, which only an active cluster answers with status 0. Sends no customer data and no credential; every read bounded (64 KiB, 5 seconds); nothing the guest sends is logged or written to status.",
       "relationship-type": {
         "connects": {
           "source": {
@@ -513,7 +513,7 @@
           }
         }
       },
-      "protocol": "TCP"
+      "protocol": "TLS"
     },
     {
       "unique-id": "rel-controller-openbao",
@@ -654,7 +654,7 @@
         {
           "sequence-number": 12,
           "relationship-unique-id": "rel-controller-vm-probe",
-          "description": "The controller opens a TCP connection to the first service port until it answers (ProbeFailing until then)."
+          "description": "The controller probes the first service port until it serves (ProbeFailing until then): for Ignite, an active cluster over TLS 1.3 with X25519MLKEM768 (ADR-0017)."
         },
         {
           "sequence-number": 13,
@@ -687,6 +687,7 @@
     "docs/adr/0013-the-parameter-vocabulary-and-its-cost-bound.md",
     "docs/adr/0014-post-quantum-cryptography.md",
     "docs/adr/0015-settings-file-ingest.md",
-    "docs/adr/0016-tls-with-a-post-quantum-key-exchange-on-ignites-thin-client-port.md"
+    "docs/adr/0016-tls-with-a-post-quantum-key-exchange-on-ignites-thin-client-port.md",
+    "docs/adr/0017-a-readiness-probe-that-speaks-the-workloads-protocol.md"
   ]
 }

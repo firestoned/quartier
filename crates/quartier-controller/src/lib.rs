@@ -19,8 +19,8 @@
 //!    `<instance>-userdata-reader` that let banlieue's controller `get` it (banlieue's
 //!    admission policy refuses every VM write otherwise, see
 //!    [`objects::user_data_reader_role`]), then the VM `<instance>` referencing it;
-//! 4. once the VM is `Ready` with an address, TCP-probe the workload's first port from
-//!    the controller; on success write the Secret `<instance>-connection` and report
+//! 4. once the VM is `Ready` with an address, probe the workload's first port from the
+//!    controller, the way its builder names ([`probe`], ADR-0017); on success write the Secret `<instance>-connection` and report
 //!    `Ready=True`, `Serving` ([`decide::next_step`]).
 //!
 //! Every decision is a pure function in [`decide`]; this module only reads, writes and
@@ -36,6 +36,7 @@
 
 pub mod decide;
 pub mod objects;
+pub mod probe;
 pub mod tls;
 
 use std::sync::Arc;
@@ -61,8 +62,6 @@ use crate::decide::{InstalledPolicy, Outcome, SettingsFile, Step, VmPlan};
 
 /// How long to wait after a failed reconcile.
 const RETRY: Duration = Duration::from_secs(30);
-/// How long the readiness probe waits for a TCP connection.
-const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 /// The controller's name, as its Events report it.
 pub const CONTROLLER_NAME: &str = "quartier-controller";
 
@@ -327,13 +326,18 @@ async fn build(
             });
         }
         Step::WaitingForAddress => return Ok(Outcome::WaitingForAddress { vm: name, digest }),
-        Step::Probe { address, port } => {
-            if !probe(&address, port).await {
+        Step::Probe {
+            address,
+            port,
+            probe,
+        } => {
+            if let Err(failure) = probe::run_async(address.clone(), port, probe).await {
                 return Ok(Outcome::ProbeFailing {
                     vm: name,
                     digest,
                     address,
                     port,
+                    failure,
                 });
             }
             address
@@ -384,18 +388,6 @@ async fn write_user_data(
         .patch(&reader, &apply, &Patch::Apply(&binding))
         .await?;
     Ok(())
-}
-
-/// Whether a TCP connection to `address:port` opens within [`PROBE_TIMEOUT`].
-async fn probe(address: &str, port: u16) -> bool {
-    matches!(
-        tokio::time::timeout(
-            PROBE_TIMEOUT,
-            tokio::net::TcpStream::connect((address, port))
-        )
-        .await,
-        Ok(Ok(_))
-    )
 }
 
 /// Writes the status `outcome` implies, when it differs from the instance's, and emits
@@ -472,14 +464,5 @@ mod tests {
         assert_eq!(truncate("short", 10), "short");
         assert_eq!(truncate("abcdef", 3), "abc");
         assert_eq!(truncate("aé", 2), "a", "never splits a character");
-    }
-
-    #[tokio::test]
-    async fn the_probe_sees_an_open_port_and_a_closed_one() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        assert!(probe("127.0.0.1", port).await);
-        drop(listener);
-        assert!(!probe("127.0.0.1", port).await);
     }
 }

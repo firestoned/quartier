@@ -99,7 +99,8 @@ Two other choices were weighed.
 - Ignite 2.17 is not certified upstream on JDK 27. It is proven only by the spike, the
   runtime check and the lab run, which a JRE or Ignite bump must repeat.
 - The readiness probe is unchanged: it is a TCP connect to the first service port, which
-  TLS does not affect.
+  TLS does not affect. ([ADR-0017](0017-a-readiness-probe-that-speaks-the-workloads-protocol.md)
+  later made it speak TLS 1.3 and the thin-client protocol.)
 - Roadmap 18's exit criteria are met: every key exchange quartier configures offers a
   hybrid group first and no customer-data path is plaintext. Signatures, the certificate's
   included, stay in the inventory.

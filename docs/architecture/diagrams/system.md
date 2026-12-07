@@ -86,7 +86,7 @@ flowchart LR
     system-banlieue --> system-app-vm
     system-app-vm -->|HTTPS| service-artifact-hosts
     system-app-vm -->|HTTPS| service-temurin-host
-    service-quartier-controller -->|TCP| system-app-vm
+    service-quartier-controller -->|TLS| system-app-vm
     service-quartier-controller -->|HTTPS| service-openbao
     system-app-vm -->|mTLS| service-spire
     system-app-vm -->|mTLS| service-otel-gateway

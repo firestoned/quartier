@@ -48,7 +48,7 @@ flowchart LR
   rbac --> vm["banlieue<br/>VirtualMachine"]
   sec -.->|"userData secretRef"| vm
   vm --> addr["address<br/>from VM status"]
-  addr --> probe["TCP probe<br/>first service port"]
+  addr --> probe["probe<br/>first service port"]
   probe --> ready["Ready=True<br/>+ connection Secret"]
 ```
 
@@ -80,9 +80,12 @@ flowchart LR
    removes its finalizer, a VM write its admission policy allows only while banlieue can read
    the Secret. The status records
    the VM's name and the SHA-256 of the rendered user-data.
-5. **Probe.** Once banlieue reports the VM `Ready` with an address, the controller opens a TCP
-   connection to the first service port (for Ignite, the thin client port 10800) from its own
-   pod, with a 3 second timeout (a TCP connect only, so it needs no TLS handshake), and tries again every 15 seconds until it answers.
+5. **Probe.** Once banlieue reports the VM `Ready` with an address, the controller probes the
+   first service port from its own pod, the way the workload's builder names
+   ([ADR-0017](../adr/0017-a-readiness-probe-that-speaks-the-workloads-protocol.md)), within 5 seconds, and tries again every 15 seconds until it
+   passes. For Ignite (the thin client port 10800) that is a TLS 1.3 handshake offering only
+   `X25519MLKEM768`, a thin-client handshake, and a request that only an active cluster
+   answers; a workload whose protocol the controller does not speak gets a TCP connect.
 6. **Ready.** The controller writes the Secret `<instance>-connection` in the instance's
    namespace (`host`, `port`, and one key per named port, for Ignite `thin-client`) and the
    instance reports `Ready=True`, `Serving`, with its address.
@@ -137,7 +140,7 @@ The rest of the status (`crates/quartier-api/src/instance.rs`):
 ## Rules every part keeps
 
 - **Fail closed.** A capability that is not built refuses, never passes, and an instance is
-  never `Ready` before its first port answers. `quartier template publish` exits non-zero, and
+  never `Ready` before its first port passes its probe. `quartier template publish` exits non-zero, and
   `render` refuses to run without `--dry-run` (`crates/quartier-cli/src/lib.rs`).
 - **The instance is data.** No field of an `AppInstance` reaches the VM except through a typed,
   validated parameter slot ([ADR-0003](../adr/0003-trusted-template-untrusted-instance-closed-vocabulary.md)).

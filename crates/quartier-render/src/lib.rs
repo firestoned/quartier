@@ -50,6 +50,22 @@ pub struct ServicePort {
     pub name: String,
     /// The TCP port.
     pub port: u16,
+    /// How the controller decides that the port serves. The workload's builder chooses it;
+    /// neither a template author nor a customer can.
+    pub probe: Probe,
+}
+
+/// How the controller's readiness probe decides that a [`ServicePort`] serves
+/// ([ADR-0017](../../../docs/adr/0017-a-readiness-probe-that-speaks-the-workloads-protocol.md)).
+/// A closed set: each is code in the controller, and a builder only names one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Probe {
+    /// A TCP connection opens.
+    Tcp,
+    /// Apache Ignite's thin client: a TLS 1.3 handshake that offers only `X25519MLKEM768`,
+    /// a thin-client handshake the node accepts, and a request that only an active cluster
+    /// answers.
+    IgniteThinClient,
 }
 
 /// The output of a render.
@@ -373,7 +389,8 @@ pub(crate) mod tests {
             r.ports,
             [ServicePort {
                 name: "thin-client".to_owned(),
-                port: 10800
+                port: 10800,
+                probe: Probe::IgniteThinClient,
             }]
         );
         assert_eq!(

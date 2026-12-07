@@ -330,8 +330,9 @@ kind-e2e-logs: ## What a failing live suite needs: the controller's logs, every 
 
 # Downloads a few hundred MB and boots systemd in rootless podman, so it is a by-hand check
 # like the lab run, not part of kind-e2e or CI. CONTAINER_CLI is not consulted: podman only.
-ignite-tls-check: ## By hand: boot the Ignite example's user-data (cloud-init + systemd in podman); check ACTIVE over TLS 1.3, X25519MLKEM768, no plaintext, no TLS 1.2
+ignite-tls-check: ## By hand: boot the Ignite example's user-data (cloud-init + systemd in podman); check ACTIVE over TLS 1.3, X25519MLKEM768, no plaintext, no TLS 1.2, the controller's probe
 	cargo build -q -p quartier-cli
+	cargo test -q --no-run -p quartier-controller --test ignite_probe_live
 	CONTAINER_CLI=podman QUARTIER_CLI=target/debug/quartier ./dev/ignite/tls-check.sh
 
 # ----- CALM (architecture-as-code, FINOS) --------------------------------------
