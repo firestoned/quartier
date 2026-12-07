@@ -16,7 +16,7 @@ read what it reports.
 ## What you need
 
 - Kubernetes 1.30 or later: each template's values are checked at admission by a
-  `ValidatingAdmissionPolicy` (ADR-0012).
+  `ValidatingAdmissionPolicy`.
 - A Kubernetes cluster with [banlieue](https://github.com/firestoned/banlieue) installed and at
   least one hypervisor Provider registered: a lab cluster with banlieue is enough. quartier builds
   against `banlieue-api` v0.6.1 (`Cargo.toml`).
@@ -28,12 +28,10 @@ read what it reports.
   The example template's `machine.className` (`ignite-small`) and `machine.imageName`
   (`debian-13-cloud`) are placeholders: set them to your cluster's names (step 2).
 - A VM network the controller's pod can reach: the readiness probe connects from the
-  controller to the VM's address (for Ignite, over TLS 1.3 to the thin client port,
-  [ADR-0017](../adr/0017-a-readiness-probe-that-speaks-the-workloads-protocol.md)).
+  controller to the VM's address (for Ignite, over TLS 1.3 to the thin client port).
 - Outbound https access from the VMs to the package mirror and the artifact hosts the template
   pins (for the Ignite example, `archive.apache.org` and GitHub, where Adoptium publishes the
-  Temurin JRE), until per-template images exist
-  ([ADR-0009](../adr/0009-interim-first-boot-install.md)).
+  Temurin JRE), until per-template images exist.
 - `kubectl` with kustomize (built in), and a checkout of this repository.
 
 ## 1. Install the controller
@@ -46,8 +44,7 @@ make crds
 ```
 
 Apply the base: the `quartier-system` namespace (Pod Security `restricted`), the CRDs, the
-ServiceAccount, its RBAC and the controller Deployment. No Helm
-([ADR-0007](../adr/0007-raw-manifests-kustomize-permissive-licenses.md)).
+ServiceAccount, its RBAC and the controller Deployment. No Helm.
 
 ```bash
 kubectl apply -k deploy/base
@@ -65,7 +62,7 @@ overlay, as `namespace/name`, through the environment variable `QUARTIER_BANLIEU
 ## 2. Install the template and its admission policy
 
 An `AppTemplate` is cluster-scoped and platform-authored. Applying it is a platform action,
-and so is applying its admission policy beside it (ADR-0012): the
+and so is applying its admission policy beside it: the
 `ValidatingAdmissionPolicy` and binding `quartier-template-<name>` that refuse values outside the
 template's parameters before they are stored. The controller only reads the policy, and
 reports every instance of the template `AdmissionPolicyMissing` (nothing built) until it is
@@ -99,8 +96,8 @@ The columns show the template, its version, the address once there is one, and t
 condition's status and reason.
 
 If you already have Ignite's Spring XML, you can bring the settings quartier supports in it
-instead of writing them as `values` ([ADR-0015](../adr/0015-settings-file-ingest.md)). Either
-convert it, so both the API server and the controller check every value:
+instead of writing them as `values`. Either convert it, so both the API server and the
+controller check every value:
 
 ```bash
 quartier instance from-settings examples/apache-ignite/apptemplate.yaml \
@@ -149,12 +146,11 @@ The keys are `host`, `port` (the first service port) and one per named port; for
 `thin-client`. Point a thin client at `host` and `port`.
 
 The Ignite thin client port accepts **TLS 1.3 only**, offering the post-quantum hybrid
-`X25519MLKEM768` first
-([ADR-0016](../adr/0016-tls-with-a-post-quantum-key-exchange-on-ignites-thin-client-port.md)).
-A plaintext client, or one limited to TLS 1.2, is refused; a client that worked against
-template `2.17.0-1` must turn TLS on for `2.17.0-2`. To get the post-quantum key exchange
-rather than the classical fallback, run the client on a JDK 27 or later (its TLS stack has
-ML-KEM); an older JDK with TLS 1.3 (11 or later) still connects, classically.
+`X25519MLKEM768` first. A plaintext client, or one limited to TLS 1.2, is refused; a client
+that worked against template `2.17.0-1` must turn TLS on for `2.17.0-2`. To get the
+post-quantum key exchange rather than the classical fallback, run the client on a JDK 27 or
+later (its TLS stack has ML-KEM); an older JDK with TLS 1.3 (11 or later) still connects,
+classically.
 
 The node's certificate is self-signed, made on the VM at first boot, and nothing hands it to
 you, so **your client cannot authenticate the server**: TLS here protects the traffic against
@@ -199,10 +195,9 @@ TLS is Python's OpenSSL, which offers `X25519MLKEM768` first from OpenSSL 3.5.
 
 ## 6. Change, upgrade, delete
 
-- **Change a value:** edit `spec.values`. The rendered digest changes and the VM is replaced, not
-  edited ([ADR-0005](../adr/0005-cattle-vms-rebuilt-at-least-weekly.md)): today the old VM is
-  deleted before the new one is created, so expect downtime and an empty node (rolling
-  replacement and retained disks are roadmap 04).
+- **Change a value:** edit `spec.values`. The rendered digest changes and the VM is replaced,
+  not edited: today the old VM is deleted before the new one is created, so expect downtime and
+  an empty node (rolling replacement and retained disks are roadmap 04).
 - **Upgrade:** install the new template version, then change `spec.templateRef.version`. Same
   operation.
 - **Delete:** delete the `AppInstance`; its Secrets, Role, RoleBinding and `VirtualMachine` are

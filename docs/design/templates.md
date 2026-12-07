@@ -15,9 +15,6 @@ describes those types, and the CRD is the authority when they differ.
 | Short name | `atpl` | `app` |
 | Source | `crates/quartier-api/src/template.rs` | `crates/quartier-api/src/instance.rs` |
 
-Why the split, and why the vocabulary is closed:
-[ADR-0003](../adr/0003-trusted-template-untrusted-instance-closed-vocabulary.md).
-
 ## AppTemplate
 
 The vetted Apache Ignite template, `examples/apache-ignite/apptemplate.yaml`, as committed
@@ -103,28 +100,27 @@ What the Ignite builder (`crates/quartier-render/src/ignite.rs`) makes of it:
 
 | Parameter | Lands in |
 | --- | --- |
-| `clusterName` | A user attribute `quartier.io/cluster-name` in `/etc/ignite/ignite.xml`, written by quick-xml; a value holding `#{` or `${` (Spring expression and placeholder openers) is refused ([ADR-0010](../adr/0010-closed-primitives-and-settings-file-refusals.md)) |
+| `clusterName` | A user attribute `quartier.io/cluster-name` in `/etc/ignite/ignite.xml`, written by quick-xml; a value holding `#{` or `${` (Spring expression and placeholder openers) is refused |
 | `heapMiB` | `-Xms` and `-Xmx` in the `JVM_OPTS` environment of `ignite.service` |
 | `dataRegionMiB` | The default data region's `maxSize`, in bytes |
 | `persistence` | The default data region's `persistenceEnabled`; when on, the renderer also installs `ignite-activate.service` (below) |
 | `walMode` | The data storage configuration's `walMode` |
 | `thinClientPort` | The thin client connector's port (TLS 1.3 only, below), the readiness probe's port and the connection Secret's `port` and `thin-client` keys |
 
-A customer may also write the first five in Ignite's own Spring XML, in a labelled ConfigMap the
-instance names in `spec.settingsFrom`, or through `quartier instance from-settings`
-([ADR-0015](../adr/0015-settings-file-ingest.md)). The settings ingest
-(`crates/quartier-render/src/ingest.rs`) is this table read backwards: `maxSize` must be a whole
-number of MiB, and anything the table does not list is refused, never dropped, including what
-the builder sets itself. `heapMiB` is a JVM option, not XML, so it stays in `spec.values`. The
-file never reaches the VM: the values taken from it are validated and rendered like any other.
+A customer may also write the first five in Ignite's own Spring XML, in a labelled ConfigMap
+the instance names in `spec.settingsFrom`, or through `quartier instance from-settings`. The
+settings ingest (`crates/quartier-render/src/ingest.rs`) is this table read backwards:
+`maxSize` must be a whole number of MiB, and anything the table does not list is refused, never
+dropped, including what the builder sets itself. `heapMiB` is a JVM option, not XML, so it
+stays in `spec.values`. The file never reaches the VM: the values taken from it are validated
+and rendered like any other.
 
 The settings file also sets `clusterStateOnStart` to `ACTIVE`, but Ignite ignores it on a
 persistent node's first start and leaves the cluster inactive. So when `persistence` is on, a
 oneshot `ignite-activate.service` runs `control.sh --set-state ACTIVE --yes` against the node's
 own thin client port on loopback, over TLS, retrying until the node answers.
 
-The builder also sets what no parameter reaches
-([ADR-0016](../adr/0016-tls-with-a-post-quantum-key-exchange-on-ignites-thin-client-port.md)):
+The builder also sets what no parameter reaches:
 
 - **Java.** The template must name an artifact `java`: a Temurin JRE tarball
   (`OpenJDK<major>U-jre_x64_linux_hotspot_<version>.tar.gz`) of major version 27 or later,
@@ -154,7 +150,7 @@ hardening block.
 
 | Field | Required | Meaning |
 | --- | --- | --- |
-| `version` | yes | The template's semantic version. An instance pins it exactly; an upgrade is a replacement ([ADR-0005](../adr/0005-cattle-vms-rebuilt-at-least-weekly.md)) |
+| `version` | yes | The template's semantic version. An instance pins it exactly; an upgrade is a replacement |
 | `description` | no | One line for catalogues |
 | `license` | no | SPDX expression of the application the template installs |
 | `stateClass` | yes | `Stateless`, `VolumeBacked` (a retained data disk outlives each VM) or `Clustered` (ordinal members rebuilt one at a time) |
@@ -202,7 +198,7 @@ never the value.
 | `packages[]` | Distribution packages installed at first boot. Platform-chosen, never customer-settable |
 
 `artifacts` and `packages` are the interim install path until per-template images exist
-(roadmap 08, [ADR-0009](../adr/0009-interim-first-boot-install.md)).
+(roadmap 08).
 
 ### Machine
 
@@ -240,7 +236,7 @@ spec:
 | --- | --- |
 | `templateRef.name` | The `AppTemplate`'s name |
 | `templateRef.version` | The template version, exactly as its `spec.version` states it |
-| `values` | Values for the template's parameters, by name. Any JSON value is stored as sent; the controller validates it on every reconcile, and the template's admission policy (`quartier template policy`, installed with the template, ADR-0012) refuses an invalid value at the API server before it is stored |
+| `values` | Values for the template's parameters, by name. Any JSON value is stored as sent; the controller validates it on every reconcile, and the template's admission policy (`quartier template policy`, installed with the template) refuses an invalid value at the API server before it is stored |
 
 There is no other field. An instance cannot name packages, files, images, machine classes,
 cloud-config or commands; all of that is the template's. In the example, `thinClientPort` is

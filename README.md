@@ -24,25 +24,19 @@ sets the values its parameters allow. The controller validates the values, rende
 cloud-init user-data itself from typed data, and creates a banlieue `VirtualMachine` from it.
 
 - **One-way dependency.** quartier is a client of banlieue's `VirtualMachine` API. banlieue never
-  learns about apps ([ADR-0002](docs/adr/0002-separate-project-one-way-client-of-banlieue.md)).
+  learns about apps.
 - **Trusted template, untrusted instance.** An instance is checked against its template's
-  parameter schema and nothing else
-  ([ADR-0003](docs/adr/0003-trusted-template-untrusted-instance-closed-vocabulary.md)).
+  parameter schema and nothing else.
 - **Closed vocabulary.** Customers never supply cloud-config, scripts or raw files. A settings
   file in the application's own format (Ignite's Spring XML) is parsed against a closed grammar
   into values for the template's parameters, which are then checked and rendered like any other;
-  the file never reaches the VM
-  ([ADR-0010](docs/adr/0010-closed-primitives-and-settings-file-refusals.md),
-  [ADR-0015](docs/adr/0015-settings-file-ingest.md)).
+  the file never reaches the VM.
 - **No string templates.** Every output format (cloud-config, Ignite's XML, collector YAML) is
-  built from typed structures and serialized, so escaping is the serializer's job
-  ([ADR-0004](docs/adr/0004-no-string-template-engine.md)).
+  built from typed structures and serialized, so escaping is the serializer's job.
 - **Cattle, not pets.** VMs are immutable and replaced at least every 7 days. A config change, a
-  template upgrade and the weekly refresh are the same operation
-  ([ADR-0005](docs/adr/0005-cattle-vms-rebuilt-at-least-weekly.md)).
+  template upgrade and the weekly refresh are the same operation.
 - **Locked-down access.** SSH by short-lived OpenBao certificates; no root, no sudo, no SFTP, no
-  break-glass. Recovery is a rebuild
-  ([ADR-0006](docs/adr/0006-locked-down-access-recovery-is-a-rebuild.md)).
+  break-glass. Recovery is a rebuild.
 
 Out of scope: VMs owned by other teams, an in-guest agent, and arbitrary manifests rendered into
 the cluster. Phase status: [ROADMAPS.md](ROADMAPS.md).
@@ -60,23 +54,23 @@ crates/
 └── quartier-testkit/      test-only: the injection corpus; never in a shipped binary
 deploy/                 raw manifests (kustomize): the CRDs, the controller, its RBAC; no Helm
 dev/                    the kind cluster, its overlay and the live suites' scripts and fixtures
-docs/adr/               architecture decision records
 docs/architecture/      FINOS CALM model + rendered Mermaid diagrams
 docs/design/            how the code is organised, and the template format
 docs/guides/            getting started, authoring templates, testing tiers
-docs/security/          threat model (living document, stamped per ADR range)
+docs/security/          threat model (living document, stamped at each full pass)
 examples/               vetted templates, each an apptemplate.yaml, its admission-policy.yaml and an appinstance.yaml, starting with apache-ignite/
 ```
 
 ## Methodology
 
 quartier follows the same **Architecture Driven Development** cycle as banlieue and mediatore,
-`ADR → CALM → TDD → implement → docs → threat model`, with the rules in
+`decision record → CALM → TDD → implement → docs → threat model`, with the rules in
 [`.claude/rules/`](.claude/rules/). The architecture is modeled in
 [CALM](docs/architecture/calm/architecture.json) (`make calm-validate`, `make calm-diagrams`;
-CI fails on diagram drift), and every implemented ADR ends with a full pass over the
+CI fails on diagram drift), and every implemented decision ends with a full pass over the
 [threat model](docs/security/threat-model.md). CI is Makefile-driven: each workflow job calls a
-`make` target that runs identically locally.
+`make` target that runs identically locally. Design decisions are recorded as architecture
+decision records on the [documentation site](https://firestoned.github.io/quartier/).
 
 ## Status
 
@@ -89,18 +83,18 @@ cluster writes and reads, and a changed value replaces the VM and serves again. 
 | Piece | State |
 | --- | --- |
 | Workspace, CRD types, generated CRDs (`make crds`, a unit test fails on a stale file), raw manifests, the kind tier, CI | done (roadmap 00) |
-| The validator: the closed parameter vocabulary (bounds, patterns, locked values), a cost bound that keeps every template's admission policy within the API server's CEL limits; property tests, the injection corpus, a cargo-fuzz target run in CI (`quartier-schema`) | done (roadmap 01, ADR-0013) |
-| The CEL admission policy generated from a template (`quartier template policy`, `make policies`), installed with the template; the controller refuses to build until it is installed and current | done (roadmap 01, ADR-0012, ADR-0013); kind proves it against a real API server, a template at the cost bound included (`make kind-e2e-admission`) |
+| The validator: the closed parameter vocabulary (bounds, patterns, locked values), a cost bound that keeps every template's admission policy within the API server's CEL limits; property tests, the injection corpus, a cargo-fuzz target run in CI (`quartier-schema`) | done (roadmap 01) |
+| The CEL admission policy generated from a template (`quartier template policy`, `make policies`), installed with the template; the controller refuses to build until it is installed and current | done (roadmap 01); kind proves it against a real API server, a template at the cost bound included (`make kind-e2e-admission`) |
 | The renderer: closed primitives, cloud-config and Ignite's Spring XML from typed data, claims, golden snapshots, the injection corpus through every string slot, `cloud-init schema` in CI (`quartier-render`) | done for the Ignite template (roadmap 02), with property tests and fuzz targets in CI |
-| Settings-file ingest: Ignite's Spring XML into parameter values, from `quartier instance from-settings` or a labelled ConfigMap the instance names | done (roadmap 02, ADR-0015); kind proves the ConfigMap route (`make kind-e2e-settings`) |
-| The controller: template lookup, validation, render, user-data Secret, banlieue `VirtualMachine`, a readiness probe that speaks the workload's protocol (for Ignite: TLS 1.3 with `X25519MLKEM768` only, an active cluster, [ADR-0017](docs/adr/0017-a-readiness-probe-that-speaks-the-workloads-protocol.md)), connection Secret, `Ready=True` with `Serving` | implemented (roadmap 03); kind proves it up to the `VirtualMachine` object (`make kind-e2e`); proven end to end on the lab hypervisor (ADR-0011) |
-| Post-quantum key exchange: the controller offers `X25519MLKEM768` first, logs the group the API server chose, and kind proves it (`make kind-e2e-post-quantum`); the guest's downloads offer it too; Ignite's thin client serves TLS 1.3 only, `X25519MLKEM768` first, on the Temurin JRE 27 (`make ignite-tls-check`, by hand); every classical signature inventoried | done (roadmap 18, ADR-0014, [ADR-0016](docs/adr/0016-tls-with-a-post-quantum-key-exchange-on-ignites-thin-client-port.md)); the thin client's certificate is self-signed, so it authenticates neither side until roadmap 09 |
+| Settings-file ingest: Ignite's Spring XML into parameter values, from `quartier instance from-settings` or a labelled ConfigMap the instance names | done (roadmap 02); kind proves the ConfigMap route (`make kind-e2e-settings`) |
+| The controller: template lookup, validation, render, user-data Secret, banlieue `VirtualMachine`, a readiness probe that speaks the workload's protocol (for Ignite: TLS 1.3 with `X25519MLKEM768` only, an active cluster), connection Secret, `Ready=True` with `Serving` | implemented (roadmap 03); kind proves it up to the `VirtualMachine` object (`make kind-e2e`); proven end to end on the lab hypervisor |
+| Post-quantum key exchange: the controller offers `X25519MLKEM768` first, logs the group the API server chose, and kind proves it (`make kind-e2e-post-quantum`); the guest's downloads offer it too; Ignite's thin client serves TLS 1.3 only, `X25519MLKEM768` first, on the Temurin JRE 27 (`make ignite-tls-check`, by hand); every classical signature inventoried | done (roadmap 18); the thin client's certificate is self-signed, so it authenticates neither side until roadmap 09 |
 | Lifecycle (replicas, rolling replacement, weekly rebuild, retained disks), composition, hardening and the RBAC split | planned (roadmaps 04 to 06) |
 | Platform: banlieue contract, image pipeline, SPIRE, OpenBao SSH, telemetry gateway, compliance evidence | planned (roadmaps 07 to 12, mostly in other repositories) |
 | Template catalog: authoring kit, OTEL agent, Ignite clustered, GridGain | planned (roadmaps 13 to 17) |
 
 Until per-template images exist (roadmap 08), a template installs its packages and its
-digest-pinned artifacts at first boot ([ADR-0009](docs/adr/0009-interim-first-boot-install.md)).
+digest-pinned artifacts at first boot.
 
 ## Quick start
 
@@ -135,4 +129,4 @@ Writing a template: [docs/guides/authoring-templates.md](docs/guides/authoring-t
 ## License
 
 Apache-2.0. See [LICENSE](LICENSE). Dependencies are held to permissive or foundation-governed
-licenses by `cargo deny` ([ADR-0007](docs/adr/0007-raw-manifests-kustomize-permissive-licenses.md)).
+licenses by `cargo deny`.
