@@ -46,7 +46,7 @@ futures = "0.3"
 # decided in roadmap 02 (A2) with an ADR; quick-xml for XML arrives with that decision.
 serde       = { version = "1", features = ["derive"] }
 serde_json  = "1"
-serde-saphyr = "2.2"
+serde-saphyr = "3.1"
 
 # TLS: rustls on aws-lc-rs only; kube is built without a provider of its own choosing and
 # cargo deny bans `ring` and `openssl-sys`.
