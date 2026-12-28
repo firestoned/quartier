@@ -23,7 +23,7 @@ COPY dist/quartier-controller /quartier-controller
 FROM build-${BINARY_FROM} AS build
 
 # The runtime base, what the published image is, pinned by digest; Dependabot moves the digest.
-FROM cgr.dev/chainguard/static:latest@sha256:218b3cb8fca3cd3a092905bf31228eaa4f1f9e5c3034ebfb3939e2661b2fec44
+FROM cgr.dev/chainguard/static:latest@sha256:9616212efb30553fb3426d2ce6dc82ff0c0199b209052683a76401331b654b80
 COPY --from=build /quartier-controller /usr/bin/quartier-controller
 USER 65532:65532
 ENTRYPOINT ["/usr/bin/quartier-controller"]
