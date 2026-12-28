@@ -46,7 +46,7 @@ futures = "0.3"
 # decided in roadmap 02 (A2) with an ADR; quick-xml for XML arrives with that decision.
 serde       = { version = "1", features = ["derive"] }
 serde_json  = "1"
-serde-saphyr = "2.2"
+serde-saphyr = "3.1"
 
 # TLS: rustls on aws-lc-rs only; kube is built without a provider of its own choosing and
 # cargo deny bans `ring` and `openssl-sys`.
@@ -65,7 +65,7 @@ jiff        = { version = "1.0", default-features = false, features = ["std", "s
 # runs against hostile input).
 regex = "1"
 # The Ignite settings file is built as typed XML (ADR-0004).
-quick-xml = { version = "0.42", features = ["serialize"] }
+quick-xml = { version = "0.43", features = ["serialize"] }
 sha2 = "0.11"
 hex = "0.4"
 
